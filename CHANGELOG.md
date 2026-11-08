@@ -28,6 +28,25 @@
 > 是功能版本，近半年保持每周量级的提交。实际执行的模式是**问题驱动的小步演进**
 > （新功能仅在确有未覆盖的真实需求时进入核心），本表如实更正，不再自称维护模式。
 
+## 未发布
+
+### doctor 不再把备选渲染器的缺失说成前置条件（agent 误读事故修复）
+
+真实事故：另一会话在**有 Word 的机器**上读到 `--doctor` 的
+`渲染器:libreoffice  未找到 soffice / libreoffice（CI 需装 libreoffice-headless）`，
+结合 SKILL 兼容性行与 CI 工作流里的 LibreOffice 字样，把它脑补成「技能硬性要求：
+渲染验收必需 LibreOffice」，启动了 winget 安装几百 MB——而 doctor 自己的「管线就绪度」
+三行全部 READY，流水线任何一处都不强制 LibreOffice（三个 CLI 的 `--renderer`
+默认全是 word）。根因是**CI 专属提示漏进了用户机器的输出**：那句括号是给无 Word
+的 GitHub runner 的行动指令，在有 Word 的机器上就是误读诱饵。三处修正：
+
+- `renderers.py`：LibreOffice 缺失措辞改为「未安装（备选渲染器——本机有 Word/WPS
+  时无需安装）」，并留注释立规：available() 的每句话都会被 agent 当行动指令执行。
+- `render.py --doctor`：非默认渲染器的行标签加「备选」前缀（`备选渲染器:libreoffice`），
+  与默认渲染器在视觉上分层。
+- `SKILL.md` Quick start：doctor 行下补两行注释——word 是默认渲染器，
+  libreoffice/wps 行是备选，有 Word/WPS 的机器永远不需要装 LibreOffice。
+
 ## 0.9.3 — 2026-10-27 — 用户视角减负：删挂起件、删演示入口、提速测试、诚实性对齐
 
 主题是**砍掉维护成本高于用户价值的部分**，并把工具能证明什么、不能证明什么说破。

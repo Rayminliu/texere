@@ -21,6 +21,8 @@ report where SKIP is never counted as PASS.
 
 ```bash
 python scripts/render.py --doctor     # environment self-check: pandoc / deps / renderer
+#    word is the default renderer; libreoffice/wps rows are OPTIONAL fallbacks for
+#    machines without Office — never install LibreOffice when Word or WPS is present.
 
 python scripts/render.py --src examples/tender --out bid.docx --config examples/tender/config.json --pdf
 #    out-of-the-box demo: bundled example, nothing to configure; then --src your own chapters/

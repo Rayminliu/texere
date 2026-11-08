@@ -356,7 +356,12 @@ class LibreOfficeRenderer(RendererAdapter):
         exe = shutil.which("soffice") or shutil.which("libreoffice")
         if exe:
             return True, exe
-        return False, "未找到 soffice / libreoffice（CI 需装 libreoffice-headless）"
+        # 措辞即契约：LibreOffice 是**备选**渲染器（无 Word/WPS 的机器才需要）。
+        # 曾经写成「CI 需装 libreoffice-headless」——CI 专属提示漏进用户机器的
+        # --doctor 输出，agent 读成「验收需要 LibreOffice」，在有 Word 的机器上
+        # 白装几百 MB（真实事故，见 CHANGELOG）。这里的每句话都会被 agent 当
+        # 行动指令执行，写之前先问：一台有 Word 的机器读到它该做什么？什么都不做。
+        return False, "未安装（备选渲染器——本机有 Word/WPS 时无需安装）"
 
     def render(
         self,

@@ -276,7 +276,11 @@ def doctor():
     for _name in SUPPORTED_RENDERERS:
         _r = get_renderer(_name)
         _ok, _why = type(_r).available()
-        rows.append(("渲染器:%s" % _name, _why, _ok))
+        # word 是默认渲染器，其余是备选——标签写明身份。备选缺失行是误读重灾区：
+        # 有 Word 的机器上 agent 把「渲染器:libreoffice 未安装」读成验收前置条件，
+        # 去 winget 装几百 MB（真实事故）。备选缺失永远不需要行动。
+        label = "渲染器:%s" % _name if _name == "word" else "备选渲染器:%s" % _name
+        rows.append((label, _why, _ok))
         if _name == "word":
             # 复用循环里已探的结果：另起一次 type(...).available() 会重复拉起
             # 一次 Office COM 进程（doctor 慢的主因）
