@@ -41,10 +41,10 @@ ref_default.docx
 # ruff 缓存
 .ruff_cache/
 
-# 本地参考用的第三方 ZCode 插件（Z.AI 专有许可，勿上传）
+# 本地参考用的第三方插件（专有许可，勿上传）
 documents/
 
-# ZCode 会话产物（规划草稿等）
+# 本地会话产物（规划草稿等）
 .zcode/
 
 # 系统与编辑器杂项
@@ -57,5 +57,5 @@ desktop.ini
 .coverage
 htmlcov/
 
-# ZCode 会话私有配置（审计者/平台相关，不入公开仓库）
+# 本地会话私有配置（审计者/平台相关，不入公开仓库）
 .zcodeignore
