@@ -30,6 +30,28 @@
 
 ## 未发布
 
+### 渲染器探测按宿主路径校验引擎身份（WPS 伪装成 Word 的实测事故）
+
+pre-push 全量门禁拦下一个真实身份谎言：某机器装有真 WPS 12.1.0.29690
+（Kingsoft\WPS Office），其 Word 兼容模式的 COM 对象把 `Name`/`Version`
+**一并谎报成 Microsoft Word**（12.0）——`probe_label` 轻信 `app.Name`，
+`WPSRenderer.available()` 返回 `(True, 'Microsoft Word')`，被
+`test_wps_renderer_skips_when_missing` 的 `assert "WPS" in why` 当场抓住。
+若放行，`--renderer wps` 的证据会写 `renderer_name="WPS Writer"` 而实际
+引擎身份无从分辨——provenance 撒谎，正是本项目的立身之本所不容。修复：
+
+- `_ComRenderer` 新增 `PATH_MARKERS` 身份标记：`app.Name`/`Version` 都可以被
+  兼容模式谎报，**`app.Path`（宿主可执行目录）才是唯一不撒谎的身份信号**。
+  `why` 若缺 ENGINE 字样，按宿主目录校验（Word→microsoft office/officedesktop，
+  WPS→kingsoft/wps office）；解析到别家引擎（兼容劫持/卸载残留都会这样）
+  按不可用处理，措辞写明「避免证据谎报渲染引擎」。
+- `why` 自带引擎品牌：探测成功但 `Name` 缺 ENGINE 字样时补前缀——本机实测
+  输出 `WPS（Microsoft Word）`：引擎是 WPS，兼容层自称 Microsoft Word，
+  两个事实都摆在明面上。
+- doctor 的 WPS 行由 `WPS 启动失败` 变为可用（该机器 11 月初 WPS 尚不可用，
+  12 月用户安装/修复后生效）；`test_renderer_contract` 的 WPS 真机契约用例
+  从 SKIP 转为真实覆盖。
+
 ### doctor 不再把备选渲染器的缺失说成前置条件（agent 误读事故修复）
 
 真实事故：另一会话在**有 Word 的机器**上读到 `--doctor` 的

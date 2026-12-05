@@ -82,6 +82,14 @@ class _ComRenderer(RendererAdapter):
     LABEL = ""  # 拿不到 COM 属性、以及失败兜底时的渲染器名
     ENGINE = ""  # available() 报错措辞里的产品名（Word / WPS）
     TMP_PREFIX = "texere_render_"
+    # 引擎身份校验标记（小写子串，匹配 DispatchEx 拉起进程的宿主目录）：
+    # WPS 的 Word 兼容模式会把 Name/Version 一并谎报成 Microsoft Word（实测
+    # 12.1.0.29690：Name='Microsoft Word'，Version='12.0'，宿主却是 Kingsoft），
+    # 反向地 WPS 兼容安装也会劫持 Word.Application——Name 不可信，app.Path 才是
+    # 不撒谎的身份信号。探测结果的 why 若不含 ENGINE，按宿主路径校验身份；
+    # 解析到别家引擎时按不可用处理——证据不得谎报渲染引擎（renderer_name 进
+    # report.metadata，是 provenance 的一部分）。空元组 = 不校验。
+    PATH_MARKERS: tuple[str, ...] = ()
 
     # available() 探测结果缓存（按 PROGID）：DispatchEx 拉起 Office 是百毫秒级，
     # doctor / validate / preflight 在同一进程里反复探是纯浪费；失败结果也缓存，
@@ -129,6 +137,17 @@ class _ComRenderer(RendererAdapter):
             app = None
             try:
                 app = win32.DispatchEx(cls.PROGID)
+                host = ""
+                try:
+                    host = getattr(app, "Path", "") or ""
+                except Exception:
+                    host = ""  # 属性探测失败不拦路：身份校验退回宽松模式
+                if cls.PATH_MARKERS and not any(m in host.lower() for m in cls.PATH_MARKERS):
+                    # 谁在接单比谁自称什么重要：Name 可以被兼容模式谎报，宿主目录不能
+                    return False, (
+                        "%s 的 ProgID 被本机解析到其他引擎（宿主 %s）——"
+                        "按不可用处理，避免证据谎报渲染引擎" % (cls.ENGINE, host or "未知")
+                    )
                 name = cls().probe_label(app)
             finally:
                 # DispatchEx 成功后探属性也会失败，Quit 必须无条件执行，
@@ -141,6 +160,10 @@ class _ComRenderer(RendererAdapter):
                 pythoncom.CoUninitialize()
         except Exception as e:
             return False, "%s 启动失败（%s：%s）" % (cls.ENGINE, type(e).__name__, e)
+        # why 必须自带引擎身份（test_wps_renderer_skips_when_missing 断言）：
+        # WPS 兼容层会把 Name 谎报成 Microsoft Word，缺 ENGINE 字样会误判身份
+        if cls.ENGINE.lower() not in name.lower():
+            name = "%s（%s）" % (cls.ENGINE, name)
         return True, name
 
     def render(
@@ -226,6 +249,7 @@ class _ComRenderer(RendererAdapter):
 
 
 class WordRenderer(_ComRenderer):
+    PATH_MARKERS = ("microsoft office", "officedesktop", "winword")
     """本机 Microsoft Word（COM）渲染器——即原 finalize.py 的 Word / COM 逻辑。"""
 
     PROGID = "Word.Application"
@@ -488,6 +512,7 @@ class WPSRenderer(_ComRenderer):
     LABEL = "WPS Writer"
     ENGINE = "WPS"
     TMP_PREFIX = "texere_render_wps_"
+    PATH_MARKERS = ("kingsoft", "wps office")
 
 
 # 渲染器能力探测统一入口（每个渲染器各自声明 available()）
