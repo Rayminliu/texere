@@ -1250,3 +1250,55 @@ class TestAcceptancePolicyWiring:
         verdict = v._apply_acceptance_policy(report, "free", {})
         assert verdict == "PASS"
         assert (0 if verdict in ("PASS", "WARN") else 1) == 0
+
+
+class TestReusedPdf:
+    """0.9.4：build 把刚导出的 PDF 直接交给验收，不再启动第二次 Word。"""
+
+    def test_reused_pdf_skips_export_and_feeds_pdf_checks(
+        self, tmp_path, make_docx, noop_renderer, monkeypatch
+    ):
+        import pymupdf
+        from renderers import RenderResult
+
+        docx = make_docx("reuse.docx", ["正文一段"])
+        pdf = tmp_path / "delivered.pdf"
+        d = pymupdf.open()
+        page = d.new_page()
+        page.insert_text((72, 100), "这是第一页的正文内容，足够长，不算空白页")
+        page.insert_text((72, 720), "- 1 -")
+        d.save(str(pdf))
+        d.close()
+        res = RenderResult(ok=True, pdf=str(pdf), renderer_name="Fake", renderer_version="0")
+
+        def boom(*a, **kw):
+            raise AssertionError("复用 PDF 时不该再导出")
+
+        monkeypatch.setattr(v, "export_pdf_once", boom)
+        out = str(tmp_path / "ev")
+        report = v.generate_evidence_package(
+            docx, out, renderer=noop_renderer, reused_pdf=(str(pdf), res)
+        )
+
+        c = report["checks"]
+        assert c["renderer_acceptance"]["status"] == v.PASS
+        assert c["page_numbering"]["status"] == v.PASS
+        assert c["blank_pages"]["status"] == v.PASS
+        # 渲染器身份取自传入的 RenderResult，不是注入的 noop
+        assert report["metadata"]["renderer"]["name"] == "Fake"
+        # 交付的那份 PDF 原样留在原地（清理只动 validate 自己的临时目录）
+        assert os.path.exists(str(pdf))
+
+    def test_reused_pdf_gone_is_renderer_fail(self, tmp_path, make_docx, noop_renderer):
+        from renderers import RenderResult
+
+        docx = make_docx("reuse.docx", ["正文一段"])
+        res = RenderResult(ok=True, pdf=None, renderer_name="Fake", renderer_version="0")
+        report = v.generate_evidence_package(
+            docx,
+            str(tmp_path / "ev"),
+            renderer=noop_renderer,
+            reused_pdf=(str(tmp_path / "missing.pdf"), res),
+        )
+        # 说好复用的 PDF 不存在：查不了不算通过
+        assert report["checks"]["renderer_acceptance"]["status"] == v.FAIL

@@ -714,12 +714,17 @@ def generate_evidence_package(
     reference_doc: str = None,
     resource_paths=None,
     acceptance_mode: str = None,
+    reused_pdf=None,
 ):
     """生成证据包：report.json + 截图 + signature。
 
     本函数只做编排：导出共享 PDF → 跑检查 → 落盘报告 → 写证据清单。
     各阶段的具体实现拆在同名小函数里（_new_report / _run_checks /
     _write_screenshots / _write_signature）。
+
+    reused_pdf=(pdf_path, RenderResult)：复用调用方刚导出的 PDF（build.py），不再
+    启动第二次 Word。验收的因此就是交付的那份 PDF；它的路径不在临时目录里，
+    清理时不动它。渲染器身份取自传入的 RenderResult。
     """
     os.makedirs(out_dir, exist_ok=True)
 
@@ -736,7 +741,12 @@ def generate_evidence_package(
     _avail = getattr(type(rndr), "available", None)
     rndr_ok, rndr_why = _avail() if callable(_avail) else (True, "")
     try:
-        export_ok, export_err, render_res = export_pdf_once(docx_path, pdf_path, renderer=rndr)
+        if reused_pdf:
+            pdf_path, render_res = reused_pdf
+            export_ok, export_err = bool(render_res.ok) and os.path.exists(pdf_path), ""
+            rndr_ok = True
+        else:
+            export_ok, export_err, render_res = export_pdf_once(docx_path, pdf_path, renderer=rndr)
         renderer_name = render_res.renderer_name
         shared_pdf = pdf_path if export_ok else None
         # renderer 身份进 evidence：别人看到 PASS/FAIL 也能知道是 Word / WPS / LO 出的，
