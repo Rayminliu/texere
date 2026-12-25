@@ -267,3 +267,100 @@ def clear_row_text(tr):
     """清掉一行的可见文字（保留 rPr / tcPr / 域代码），用作空白模板行。"""
     for t in tr.findall(".//" + qn("w:t")):
         t.text = ""
+
+
+# ---------------------------------------------------------------------------
+# 编辑前后逐段对比（--review）：证明「没改的地方没被动」
+# ---------------------------------------------------------------------------
+
+REVIEW_SCOPE = ("body", "tables", "header", "footer")
+REVIEW_TEXT_LIMIT = 80
+
+
+def paragraph_snapshot(doc) -> list:
+    """全文段落快照：[(位置标签, 样式名, 文本)]，覆盖正文 / 表格单元格 / 页眉 / 页脚。
+
+    只取段落级可见事实（文本 + 段落样式）。字符级格式（某个 run 的加粗、字号）
+    不在其中——这是 --review 明说的边界，不假装能证明。
+    """
+    out = []
+    for label, p in iter_paragraphs(doc, REVIEW_SCOPE):
+        style = p.style.name if p.style is not None else ""
+        out.append((label, style, p.text))
+    return out
+
+
+def diff_snapshots(before: list, after: list) -> dict:
+    """两份段落快照的差异，归纳成可读的改动清单。
+
+    比对键是 (样式, 文本)，不含位置标签——插入 / 删除段落会让后面所有序号移位，
+    带标签比就会把整篇都报成改动。replace 块里按先后顺序把旧段与新段配对；
+    新旧数量不等时多出来的记为新增或删除。
+
+    返回 {unchanged, modified, inserted, deleted, changes: [...]}，每条 change 是
+    {kind, label_before, label_after, style, before, after}（文本截到 REVIEW_TEXT_LIMIT）。
+    """
+    import difflib
+
+    key = lambda t: (t[1], t[2])  # noqa: E731
+    sm = difflib.SequenceMatcher(
+        None, [key(t) for t in before], [key(t) for t in after], autojunk=False
+    )
+    res = {"unchanged": 0, "modified": 0, "inserted": 0, "deleted": 0, "changes": []}
+
+    def cut(text):
+        return text if len(text) <= REVIEW_TEXT_LIMIT else text[: REVIEW_TEXT_LIMIT - 1] + "…"
+
+    def add(kind, b, a):
+        res[kind] += 1
+        res["changes"].append(
+            {
+                "kind": kind,
+                "label_before": b[0] if b else None,
+                "label_after": a[0] if a else None,
+                "style": (a or b)[1],
+                "before": cut(b[2]) if b else None,
+                "after": cut(a[2]) if a else None,
+            }
+        )
+
+    for tag, i1, i2, j1, j2 in sm.get_opcodes():
+        olds, news = before[i1:i2], after[j1:j2]
+        if tag == "equal":
+            res["unchanged"] += len(olds)
+            continue
+        if tag == "replace":
+            for b, a in zip(olds, news):
+                add("modified", b, a)
+            for a in news[len(olds) :]:
+                add("inserted", None, a)
+            for b in olds[len(news) :]:
+                add("deleted", b, None)
+        elif tag == "insert":
+            for a in news:
+                add("inserted", None, a)
+        else:
+            for b in olds:
+                add("deleted", b, None)
+    return res
+
+
+def format_review(review: dict, limit: int = 20) -> str:
+    """--review 的人读输出。"""
+    lines = [
+        "修改前对比：改动 %d 段，新增 %d 段，删除 %d 段，未变 %d 段"
+        % (review["modified"], review["inserted"], review["deleted"], review["unchanged"])
+    ]
+    for c in review["changes"][:limit]:
+        where = c["label_after"] or c["label_before"]
+        if c["kind"] == "modified":
+            lines.append("  ~ %s  %r -> %r" % (where, c["before"], c["after"]))
+        elif c["kind"] == "inserted":
+            lines.append("  + %s  %r" % (where, c["after"]))
+        else:
+            lines.append("  - %s  %r" % (where, c["before"]))
+    more = len(review["changes"]) - limit
+    if more > 0:
+        lines.append("  …另有 %d 处（完整清单见 --evidence 文件的 review.changes）" % more)
+    lines.append("  （只比对段落文本与段落样式；字符级格式变化检测不到）")
+    return "\n".join(lines)

@@ -408,3 +408,88 @@ def test_edit_evidence_records_change(tmp_path):
     assert data["before_sha256"] != data["after_sha256"], "前后指纹不应相同"
     assert data["verify"] == "未运行"
     assert any("replace" in op for op in data["ops"])
+
+
+# ---------------------------------------------------------------- --review（0.9.4）
+
+
+def _review_of(tmp_path, path, *args):
+    ev = tmp_path / "edit.json"
+    out = run_edit(path, *args, "--review", "--evidence", str(ev))
+    assert "修改前对比" in out, out
+    return json.loads(ev.read_text(encoding="utf-8"))["review"]
+
+
+def test_review_reports_exactly_the_edited_paragraph(tmp_path):
+    path = make_docx(tmp_path / "t.docx")
+    before = len(Document(path).paragraphs)
+    review = _review_of(tmp_path, path, "--replace", "180 天=120 天", "--scope", "tables")
+
+    assert review["modified"] == 1 and review["inserted"] == 0 and review["deleted"] == 0
+    assert review["unchanged"] == review["unchanged"]  # 计数自洽
+    (c,) = review["changes"]
+    assert c["kind"] == "modified" and (c["before"], c["after"]) == ("180 天", "120 天")
+    assert c["label_before"] == c["label_after"] == "表0[1,1]段0"
+    # 没点名的正文段落数量不变，且一条都不在改动清单里
+    assert len(Document(path).paragraphs) == before
+    assert all(
+        "投标有效期" not in (c["before"] or "") + (c["after"] or "") for c in review["changes"]
+    )
+
+
+def test_review_counts_inserted_and_deleted(tmp_path):
+    path = make_docx(tmp_path / "t.docx")
+    n0 = len(Document(path).paragraphs)
+    review = _review_of(tmp_path, path, "--after", "总体架构图", "--text", "新增第一段\n新增第二段")
+    # --text 的换行在 Word 里是同一段内的换行符，不是两个段落
+    assert review["inserted"] == 1 and review["modified"] == 0 and review["deleted"] == 0
+    assert len(Document(path).paragraphs) == n0 + 1
+    assert review["changes"][0]["after"] == "新增第一段\n新增第二段"
+
+    review = _review_of(tmp_path, path, "--delete", "新增第一段")
+    assert review["deleted"] == 1
+    assert review["changes"][0]["before"] == "新增第一段\n新增第二段"
+    # 删除让后面的段落序号前移，但它们本身没变——不许被报成改动
+    assert review["modified"] == 0
+
+
+def test_review_is_absent_without_the_flag(tmp_path):
+    path = make_docx(tmp_path / "t.docx")
+    ev = tmp_path / "edit.json"
+    out = run_edit(path, "--replace", "180 天=120 天", "--evidence", str(ev))
+    assert "修改前对比" not in out
+    assert "review" not in json.loads(ev.read_text(encoding="utf-8"))
+
+
+def test_diff_snapshots_pairs_by_content_not_index():
+    import sys
+
+    sys.path.insert(0, os.path.dirname(EDIT))
+    from _docx_edit import diff_snapshots
+
+    before = [("正文[0]", "Normal", "甲"), ("正文[1]", "Normal", "乙"), ("正文[2]", "Normal", "丙")]
+    # 在中间插入一段：后面段落的序号变了，内容没变
+    after = [
+        ("正文[0]", "Normal", "甲"),
+        ("正文[1]", "Normal", "新"),
+        ("正文[2]", "Normal", "乙"),
+        ("正文[3]", "Normal", "丙"),
+    ]
+    d = diff_snapshots(before, after)
+    assert (d["unchanged"], d["inserted"], d["modified"], d["deleted"]) == (3, 1, 0, 0)
+    # 删一段同理
+    d_del = diff_snapshots(after, before)
+    assert (d_del["unchanged"], d_del["inserted"], d_del["modified"], d_del["deleted"]) == (
+        3,
+        0,
+        0,
+        1,
+    )
+    # 段落样式变了也算改动
+    styled = [
+        ("正文[0]", "Normal", "甲"),
+        ("正文[1]", "Heading 1", "乙"),
+        ("正文[2]", "Normal", "丙"),
+    ]
+    d2 = diff_snapshots(before, styled)
+    assert d2["modified"] == 1 and d2["changes"][0]["style"] == "Heading 1"

@@ -20,6 +20,7 @@
   python scripts/edit.py 标书.docx --header "新版页眉" [--section body|all|N]
   python scripts/edit.py 标书.docx --footer "第 X 页"  [--section body|all|N]
   python scripts/edit.py 标书.docx --replace "A=B" --verify
+  python scripts/edit.py 标书.docx --replace "A=B" --review --evidence edit.json   # 逐段前后对比
 
 默认写回原文件并先备份成 <name>.bak.docx；用 --out 另存，用 --no-backup 关掉备份。
 --verify 会调 finalize.py 让 Word 真正打开一次（打不开 = 改坏了结构），复用生成链路的验收。
@@ -43,8 +44,11 @@ from _docx_edit import (
     StyleNotFound,
     cell_at,
     clone_paragraph,
+    diff_snapshots,
     find_anchors,
+    format_review,
     iter_paragraphs,
+    paragraph_snapshot,
     replace_in_paragraph,
 )
 from _docx_edit import clear_row_text as _clear_row_text
@@ -388,6 +392,12 @@ def main():
         metavar="文件",
         help="把本次编辑的证据（前后 sha256、操作、verify 结论）写入该 JSON 文件",
     )
+    ap.add_argument(
+        "--review",
+        action="store_true",
+        help="保存后重新打开输出文件，与编辑前逐段比对（文本 + 段落样式），报告改动 / 新增 / "
+        "删除的段落数与清单；配合 --evidence 时写入 review 键。字符级格式变化检测不到",
+    )
     a = ap.parse_args()
 
     if not os.path.exists(a.docx):
@@ -395,6 +405,7 @@ def main():
 
     before_sha = sha256_file(a.docx)  # 编辑链契约「其余字节不动」靠前后指纹自证（外部审计 R3 #1）
     doc = Document(a.docx)
+    before_paras = paragraph_snapshot(doc)  # --review 的修改前基准（动文档之前取）
 
     if a.list:
         cmd_list(doc)
@@ -467,6 +478,12 @@ def main():
     if a.verify:
         cmd_verify(out)
 
+    # --review：重新打开存盘后的文件与编辑前逐段比对。整文件 sha256 只能证明
+    # 「文件变了」（任何一次保存都会变），证明不了「没点名的地方没被动」。
+    review = diff_snapshots(before_paras, paragraph_snapshot(Document(out))) if a.review else None
+    if review:
+        print(format_review(review))
+
     # 证据：编辑链的契约是「只改指定处、其余字节不动」——用前后 sha256 自证
     # verify 失败时已 fail-loud 退出（备份仍在），证据只记录成功与未验收两种
     if a.evidence:
@@ -478,6 +495,8 @@ def main():
             "after_sha256": sha256_file(out),
             "verify": "OK" if a.verify else "未运行",
         }
+        if review:
+            evidence["review"] = review
         with open(a.evidence, "w", encoding="utf-8") as f:
             json.dump(evidence, f, ensure_ascii=False, indent=2)
             f.write("\n")
