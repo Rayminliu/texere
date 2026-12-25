@@ -1469,3 +1469,30 @@ def test_validate_locates_images_in_sibling_dirs_like_render(tmp_path):
     res = vmod.check_image_embedding(body, md_text, str(src / "01.md"))
     assert res.status == vmod.PASS, "逐图身份校验应 PASS 而非降级 SKIP：" + res.message
     assert Document(body).inline_shapes, "pandoc 没把图嵌进去，夹具失效"
+
+
+def test_render_counts_floating_images(tmp_path):
+    """render 的缺图自检与 validate 同口径（a:blip）：浮动图也算嵌入。
+
+    此前 render 只数 inline_shapes，它不含浮动型（anchor）图片——一份全是浮动图的
+    文档，render 报「引用 1 张只嵌进 0 张」并以退出码 1 结束，validate 却 PASS。
+    """
+    pytest.importorskip("PIL", reason="add_picture 需要 Pillow")
+    m = _render_module()
+    from docx import Document
+    from docx.oxml.ns import qn
+
+    img = tmp_path / "dot.png"
+    from PIL import Image
+
+    Image.new("RGB", (8, 8), "red").save(str(img))
+    d = Document()
+    d.add_picture(str(img))
+    inline = d.element.body.iter(qn("wp:inline")).__next__()
+    # inline → anchor：同一张图，只是改成浮动放置
+    inline.tag = qn("wp:anchor")
+    out = tmp_path / "float.docx"
+    d.save(str(out))
+
+    assert len(Document(str(out)).inline_shapes) == 0  # 旧口径看不见它
+    assert m.check_images("![图](dot.png)\n", str(out)) is True

@@ -36,6 +36,7 @@ from _shared import (
     iter_image_search_dirs,
 )
 from _shared import display_width as dw
+from _verify import docx_image_shas
 from align_tables import process_text as align_grid_tables
 from renderers import SUPPORTED_RENDERERS, RenderResult, get_renderer
 
@@ -686,7 +687,9 @@ def check_images(md_text, docx_path):
         return True
     from docx import Document
 
-    n_img = len(Document(docx_path).inline_shapes)
+    # 与 validate 的 image_embedding 同一口径（a:blip，含浮动图）：以前这里只数
+    # inline_shapes，全是浮动图的文档会被报「图缺失」，validate 却 PASS
+    n_img = len(docx_image_shas(Document(docx_path)))
     if n_img >= n_ref:
         print("images: %d/%d ok" % (n_img, n_ref))
         return True

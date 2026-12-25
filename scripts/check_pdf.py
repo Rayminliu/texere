@@ -1,15 +1,24 @@
 """PDF 目视验收：python scripts/check_pdf.py <file.pdf> [--max-empty N] [--near-empty-chars N] [--strict-last] [页码...]
 
-输出总页数与"近空白页"清单（正文<60字且无图），并把指定页（默认 1-3 页）
-渲染为 PNG 到 PDF 同目录的 check_pages/，供肉眼检查版式。
+输出总页数与"近空白页"清单，并把指定页（默认 1-3 页）渲染为 PNG 到 PDF 同目录的
+check_pages/，供肉眼检查版式。
 
-近空白页的口径（R4 #4）：**末页**近空白且非全空 → 只告警不判失败——正文自然
-收尾的短末页是真实文档的常态；其余页近空白（含 0 字的真空末页，多半是失控
-分页/空段）仍按 FAIL 处理。要按严格口径把短末页也判失败，加 --strict-last。
+两道门，都只看「没有图片的页」：
+  1. 空白页（正文 < 10 字）：口径与 validate 的 blank_pages 同一来源
+     （_verify.find_blank_pages）。超过 --max-empty 即 FAIL；--max-empty 可放宽。
+     签字 / 盖章 / 「以下无正文」等有意稀疏页豁免，不计入。
+  2. 近空白页（正文 < 60 字，--near-empty-chars 可调）：比空白页更严的目视门槛，
+     抓「一页只有一两行」的失控分页。
+       - 末页近空白且非全空 → 只告警不判失败（正文自然收尾的短末页是真实文档的
+         常态）；要按严格口径把短末页也判失败，加 --strict-last。
+       - 其余页近空白（含 0 字的真空末页，多半是失控分页/空段）→ FAIL。
+
+所以本脚本的结论永远等于或严于 validate 的 blank_pages，不会出现 validate 豁免、
+这里却判失败的相反结论。
 
 退出码（供 CI 使用）：
   0 = 通过
-  1 = PDF 无页，或近空白页数超过 --max-empty（--strict-last 时含短末页）
+  1 = PDF 无页，或空白页数超过 --max-empty，或存在非末页的近空白页（--strict-last 时含短末页）
   2 = 命令行参数不合法（argparse）
 
   python scripts/check_pdf.py out.pdf && echo OK
@@ -21,6 +30,7 @@ import sys
 
 import pymupdf
 from _shared import BASELINE_DPI, force_utf8_stdio
+from _verify import find_blank_pages
 
 NEAR_EMPTY_CHARS = 60  # 正文少于这个字符数且无图 → 视为近空白页
 DEFAULT_PAGES = (1, 2, 3)
@@ -32,8 +42,11 @@ SNAPSHOT_DPI = BASELINE_DPI
 def _build_parser():
     p = argparse.ArgumentParser(
         prog="check_pdf.py",
-        description="PDF 目视验收：报总页数与近空白页清单，并渲染指定页为 PNG 供肉眼检查。",
-        epilog="退出码：0=通过；1=PDF 无页或近空白页超过 --max-empty；2=参数不合法。",
+        description="PDF 目视验收：报总页数、空白页与近空白页清单，并渲染指定页为 PNG 供肉眼检查。",
+        epilog=(
+            "退出码：0=通过；1=PDF 无页、空白页超过 --max-empty，或有非末页的近空白页"
+            "（--strict-last 时含短末页）；2=参数不合法。"
+        ),
     )
     p.add_argument("pdf", help="待检查的 PDF")
     p.add_argument(
@@ -48,14 +61,15 @@ def _build_parser():
         dest="max_empty",
         type=int,
         default=0,
-        help="允许的近空白页数（默认 0）",
+        help="允许的空白页数（正文不足 10 字且无图；默认 0）",
     )
     p.add_argument(
         "--near-empty-chars",
         dest="near_empty_chars",
         type=int,
         default=NEAR_EMPTY_CHARS,
-        help="近空白页的正文 字数阈值（默认 %d 字，无图时生效）" % NEAR_EMPTY_CHARS,
+        help="近空白页的正文 字数阈值（默认 %d 字，无图时生效；比空白页更严的目视门槛）"
+        % NEAR_EMPTY_CHARS,
     )
     p.add_argument(
         "--strict-last",
@@ -99,15 +113,31 @@ def main(argv=None):
     try:
         print("pages:", doc.page_count)
 
-        sparse = find_near_empty(doc, a.near_empty_chars)
+        # 第一道门：空白页。判定与 validate 的 blank_pages 同一来源（含签章页豁免）
+        found = find_blank_pages(doc)
+        blank_nos = {pno for pno, _chars, _t in found["blank"]}
+        exempt_nos = set(found["exempt"])
+        print("blank pages:", len(blank_nos), "(max allowed: %d)" % a.max_empty)
+        for pno, chars, head in found["blank"]:
+            print("   p%-3d chars=%-4d %s" % (pno, chars, head))
+        if exempt_nos:
+            print(
+                "exempt (intentionally sparse): %d page(s) %s"
+                % (len(exempt_nos), sorted(exempt_nos))
+            )
+
+        # 第二道门：近空白页（更严）。有意稀疏页同样豁免；空白页不重复计入——
+        # 它们已在第一道门列出，合并计总数时再加回来。
+        near_only = exempt_nos | blank_nos
+        sparse = [s for s in find_near_empty(doc, a.near_empty_chars) if s[0] not in near_only]
+        print("near-empty pages:", len(sparse))
+        last_page = doc.page_count
         # 末页豁免（R4 #4）：有字的短末页是正文自然收尾，降级为告警；
         # 0 字的真空末页不算——它多半是失控分页/空段，仍然是缺陷。
-        last_page = doc.page_count
-        hard = [s for s in sparse if not (s[0] == last_page and s[1] > 0)]
         soft = [s for s in sparse if s[0] == last_page and s[1] > 0]
-        print("near-empty pages:", len(sparse), "(max allowed: %d)" % a.max_empty)
-        for s in sparse:
-            print("   p%-3d chars=%-4d %s" % s)
+        hard = [s for s in sparse if s not in soft]
+        for pno, chars, head in sparse:
+            print("   p%-3d chars=%-4d %s" % (pno, chars, head))
         for pno, chars, _t in soft:
             print(
                 "WARN: 第 %d 页（末页）仅 %d 字（阈值 %d）——正文自然收尾，未判失败"
@@ -121,11 +151,17 @@ def main(argv=None):
         if doc.page_count == 0:
             print("FAIL: PDF 没有页")
             return 1
+        # --max-empty 放宽的是「必须失败」的页总数（空白页 + 非末页的近空白页），
+        # 与 0.9.3 及以前一致
+        hard_total = sorted(blank_nos | {s[0] for s in hard})
+        if len(hard_total) > a.max_empty:
+            print(
+                "FAIL: 空白/近空白页 %d 页 %s，超过阈值 %d"
+                % (len(hard_total), hard_total, a.max_empty)
+            )
+            return 1
         if a.strict_last and soft:
             print("FAIL: --strict-last 下末页近空白也判失败")
-            return 1
-        if len(hard) > a.max_empty:
-            print("FAIL: 近空白页 %d 页，超过阈值 %d" % (len(hard), a.max_empty))
             return 1
         print("PASS: 空白页检查通过")
         return 0

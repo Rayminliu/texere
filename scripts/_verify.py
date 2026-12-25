@@ -12,7 +12,7 @@ import re
 from dataclasses import dataclass, field
 
 from _ooxml import style_fonts
-from _shared import FOOTER_PAGE_RES
+from _shared import BLANK_PAGE_CHARS, FOOTER_PAGE_RES, SPARSE_OK_RE
 from docx import Document
 from docx.oxml.ns import qn
 
@@ -172,6 +172,57 @@ def _docx_text(doc) -> str:
             for cell in row.cells:
                 parts.append(cell.text)
     return "\n".join(parts)
+
+
+def docx_image_shas(doc) -> list:
+    """按文档顺序取每张嵌入图的 sha256——render 与 validate 共用的图片计数口径。
+
+    两个关键点：
+      1. 走 a:blip 而不是 doc.inline_shapes —— 后者不包含浮动型（anchor）图片，
+         浮动图既不被计数也不被发现。render 的缺图检查以前只数 inline_shapes，
+         validate 数 a:blip：同一份全是浮动图的文档，render 报「图缺失」退出 1，
+         validate 却 PASS。现在两边都走这里。
+      2. 走文档顺序而不是 media 文件名排序 —— 文件名排序会把 rId12 排在
+         rId9 前面（实测踩到），顺序直接反。
+    """
+    import hashlib
+
+    shas, rels = [], doc.part.rels
+    for blip in doc.element.body.iter(qn("a:blip")):
+        rid = blip.get(qn("r:embed"))
+        if not rid or rid not in rels:
+            continue
+        try:
+            shas.append(hashlib.sha256(rels[rid].target_part.blob).hexdigest())
+        except Exception:
+            continue
+    return shas
+
+
+def find_blank_pages(pdf_doc) -> dict:
+    """空白页判定的单一口径：validate 的 blank_pages 与 check_pdf.py 共用。
+
+    空白页 = 文字少于 BLANK_PAGE_CHARS 且没有图片的页。两类页不算：
+      - 有图片的页（标书附图 / 案例页 / 封面）；
+      - 有意稀疏页：签字 / 盖章 / 「以下无正文」等（SPARSE_OK_RE）。
+
+    返回 {"blank": [(页码, 字数, 开头文字)], "exempt": [页码], "pages": 总页数}。
+    此前 check_pdf 不认 SPARSE_OK_RE：一张签章页 validate 豁免、--check 却判失败，
+    两个入口对同一页给出相反结论。
+    """
+    blank, exempt = [], []
+    for i in range(len(pdf_doc)):
+        page = pdf_doc[i]
+        txt = page.get_text("text").strip()
+        if len(txt) >= BLANK_PAGE_CHARS:
+            continue
+        if page.get_images(full=True):
+            continue
+        if SPARSE_OK_RE.search(txt):
+            exempt.append(i + 1)
+            continue
+        blank.append((i + 1, len(txt), txt[:40].replace("\n", " / ")))
+    return {"blank": blank, "exempt": exempt, "pages": len(pdf_doc)}
 
 
 # `![alt](path)` —— path 后面可能带 pandoc 属性段 `![](a.png){width=3cm}`

@@ -36,7 +36,6 @@
 
 import argparse
 import concurrent.futures
-import hashlib
 import inspect
 import json
 import os
@@ -60,7 +59,7 @@ from _evidence import (
 )
 from _shared import (
     DEFAULT_MAX_DIFF,
-    SPARSE_OK_RE,
+    SPARSE_OK_RE,  # noqa: F401  re-export：判定已移入 _verify.find_blank_pages，测试哨兵仍直访
     force_utf8_stdio,
     iter_image_search_dirs,
 )
@@ -82,7 +81,12 @@ from _verify import (
     collect_page_numbers,
     compile_profile_checks,
     count_toc_fields,
+    docx_image_shas,
+    find_blank_pages,
     footer_page_number,  # noqa: F401  re-export：test_validate_units 哨兵直访 v.footer_page_number
+)
+from _verify import (
+    docx_image_shas as _docx_image_shas,  # noqa: F401  re-export：测试哨兵直访 v._docx_image_shas
 )
 from _visual_diff import (
     baseline_page_diff,  # noqa: F401  re-export：test_validate_units 哨兵直访 v.baseline_page_diff
@@ -214,29 +218,6 @@ def check_source_content_integrity(
         return CheckResult("source_content", ERROR, f"未知错误：{type(e).__name__} - {e}")
 
 
-def _docx_image_shas(doc) -> list[str]:
-    """按文档顺序取每张嵌入图的 sha256。
-
-    两个关键点：
-      1. 走 a:blip 而不是 doc.inline_shapes —— 后者不包含浮动型（anchor）图片，
-         浮动图既不被计数也不被发现。
-      2. 走文档顺序而不是 media 文件名排序 —— 文件名排序会把 rId12 排在
-         rId9 前面（实测踩到），顺序直接反。
-    """
-    from docx.oxml.ns import qn
-
-    shas, rels = [], doc.part.rels
-    for blip in doc.element.body.iter(qn("a:blip")):
-        rid = blip.get(qn("r:embed"))
-        if not rid or rid not in rels:
-            continue
-        try:
-            shas.append(hashlib.sha256(rels[rid].target_part.blob).hexdigest())
-        except Exception:
-            continue
-    return shas
-
-
 def check_image_embedding(
     docx_path: str,
     md_ref_text: str = None,
@@ -261,8 +242,8 @@ def check_image_embedding(
     """
     try:
         doc = _open_doc(docx_path, doc)
-        doc_shas = _docx_image_shas(doc)
-        n_img = len(doc_shas) or len(doc.inline_shapes)
+        doc_shas = docx_image_shas(doc)
+        n_img = len(doc_shas)
         # evidence：复用同一次扫描结果（doc_shas 即文档顺序的 sha256），绝不为了填
         # evidence 再跑一遍解析。只记录观测值，不影响下方 status 判定。
         images = [{"document_index": i, "sha256": s} for i, s in enumerate(doc_shas)]
@@ -552,23 +533,13 @@ def check_blank_pages(pdf_path, max_empty: int = 0) -> CheckResult:
     try:
         pdf_doc = pymupdf.open(pdf_path)
         try:
-            empty_count = 0
-            exempt_count = 0
-            for page_num in range(len(pdf_doc)):
-                # 简单判断：文字极少（少于 10 个字符）且无图片时视为空白页
-                txt = pdf_doc[page_num].get_text("text").strip()
-                if len(txt) >= 10:
-                    continue
-                # 有图片的页不算空白（标书附图/案例页）
-                if pdf_doc[page_num].get_images(full=True):
-                    continue
-                # 但签字 / 盖章 / 无正文声明属于**有意稀疏**，不算误报
-                if SPARSE_OK_RE.search(txt):
-                    exempt_count += 1
-                    continue
-                empty_count += 1
-            n_total = len(pdf_doc)
+            # 判定口径单一来源 _verify.find_blank_pages（check_pdf.py 同此）
+            found = find_blank_pages(pdf_doc)
+            empty_count = len(found["blank"])
+            exempt_count = len(found["exempt"])
+            n_total = found["pages"]
         finally:
+            # 不关句柄就一直占着这份 PDF，Windows 上后续删除 / 重导会 PermissionError
             pdf_doc.close()
 
         passed = empty_count <= max_empty

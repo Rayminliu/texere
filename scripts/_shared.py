@@ -149,6 +149,11 @@ FOOTER_PAGE_RES = (
     re.compile(r"^\s*(\d+)\s*$"),  # 裸数字
 )
 
+# 空白页阈值（_verify.find_blank_pages 的单一口径，validate 与 check_pdf 共用）：
+# 文字少于这个数且没有图片才算空白页。比它宽松的「近空白页」（check_pdf 的
+# 60 字）是更严的目视门槛，不是空白页的定义。
+BLANK_PAGE_CHARS = 10
+
 # 近空白页的**有意稀疏**豁免：签字 / 盖章 / 无正文声明出现在页面上，说明该页
 # 本来就该只有这几行——不计入空页（README「已知边界」的表单尾页误报）。
 SPARSE_OK_RE = re.compile(
