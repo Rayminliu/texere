@@ -522,6 +522,7 @@ documented there, or if SCRIPT_HELP invents one that doesn't exist.
 
 | File | Role |
 |---|---|
+| `scripts/build.py` | One-command delivery: render → export PDF once → full 9-check validation → evidence (`--verify`, `--json`) |
 | `scripts/render.py` | Entry point: merge md → pandoc → post.py → (optional) finalize / check |
 | `scripts/renderers.py` | Renderer adapters (docx → PDF): Word / WPS via COM, LibreOffice via headless soffice — one contract, selectable per run |
 | `scripts/post.py` | Post-processing: cover injection, TOC field, per-section page numbers, headers/footers, table rules, caption styling; hand-written OOXML inserted in ECMA-376 order |

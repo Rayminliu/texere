@@ -35,6 +35,8 @@ CLI_SHIELDS = [
     "check_pdf.py",
     "finalize.py",
     "align_tables.py",
+    "build.py",
+    "verify_evidence.py",
 ]
 
 SIDE_EFFECT_CALLS = ("force_utf8_stdio", "cleanup_old_temp")

@@ -1,5 +1,86 @@
 # Texere 脚本帮助文档
 
+## build.py - 一条命令：渲染 → PDF → 完整验收 → 证据
+
+交付前用这个。它把 `render.py --pdf` 与 `validate.py` 串成一步，并修掉分两步跑的三处失真：
+
+- **PDF 只导出一次**：验收吃的就是交付的那份 PDF，其 sha256 进证据清单（`pdf_sha256`）
+- **验收拿到合并后的正文**（已套 `content_fixes`）：`source_content` / `image_embedding` 不再因为没有
+  `--source-md` 而被跳过
+- **退出码反映完整结论**：`--check` 只查空白页并截图，不是完整验收；这里跑的是全部 9 项
+
+### 用法
+```bash
+python scripts/build.py --src <md目录> --out <out.docx> --verify [OPTIONS]
+```
+
+### 示例
+```bash
+python scripts/build.py --src chapters/ --out bid.docx --config cfg.json --verify
+
+# 加版式基线比对（此时 visual_drift 也列为必须通过）
+python scripts/build.py --src chapters/ --out bid.docx --verify --baseline baselines/word
+
+# 给 Agent / CI：stdout 只有一份 JSON，日志走 stderr
+python scripts/build.py --src chapters/ --out bid.docx --verify --json
+```
+
+### 产物
+```
+bid.docx
+bid.pdf
+evidence/            # 默认在 docx 同目录下，--evidence 可改
+├── report.json      # 9 项检查的结构化报告
+├── signature        # 校验清单（含 document_hash / pdf_sha256 / source_sha256）
+├── page-NNN.png     # 首页 / 中间页 / 尾页截图
+└── build.json       # 与 --json 相同的结论
+```
+
+### 参数说明
+- `--src <md|dir>`: Markdown 源（同 `render.py`）
+- `--out <docx>`: 输出 docx；PDF 取同名 `.pdf`
+- `--config <file>`: config.json（同 `render.py`）
+- `--renderer <word|libreoffice|wps>`: PDF 导出渲染器（默认 word）
+- `--verify`: 导出后跑完整 9 项验收并产出证据包。不带它时等同于 `render.py --pdf`
+- `--evidence <dir>`: 证据目录（默认：docx 所在目录下的 `evidence/`）
+- `--profile <file>`: Profile JSON（可声明 `baseline_dir`）
+- `--baseline <dir>`: 视觉基线目录；给了就把 `visual_drift` 列为必须通过
+- `--allow-skip [CHECK …]`: 允许这些必须通过的检查被跳过；不带名字 = 全部允许。
+  **谨慎**：它让「没验收」重新变成退出码 0
+- `--json`: 结论以 JSON 输出到 stdout（见下）
+- `--keep-work` / `--discard-work`: 中间产物去留（同 `render.py`）
+
+### 必须通过的检查
+`--verify` 下 `source_content`、`image_embedding`、`page_numbering`、`blank_pages`、`renderer_acceptance`
+（给了 `--baseline` 再加 `visual_drift`）必须 PASS，被跳过也算未满足。其余三项任何 FAIL/ERROR 本来就退出 1。
+没装渲染器的机器上：docx 照常产出，PDF 相关四项记 SKIP，退出码 1。
+
+### JSON 结论
+```json
+{
+  "schema": 1,
+  "status": "ok | partial | failed",
+  "artifacts": {"docx": "...", "pdf": "...", "evidence": "...", "report": "..."},
+  "summary": {"total": 9, "passed": 6, "failed": 0, "skipped": 3},
+  "checks": {"source_content": {"status": "PASS", "message": "..."}},
+  "issues": [
+    {"code": "RENDERER_UNAVAILABLE", "check": "renderer_acceptance",
+     "severity": "error", "recoverable": true, "message": "..."}
+  ]
+}
+```
+- `status`：`failed` 有检查 FAIL/ERROR 或缺图；`partial` 没失败但点名必须通过的检查被跳过；`ok` 其余
+- 没点名的检查被跳过（无目录的 `toc_field`、无基线的 `visual_drift`）算「不适用」，不影响 status
+- `issues[].code`：`RENDERER_UNAVAILABLE` 渲染器不在 / `EXPORT_FAILED` 导出失败 /
+  `REQUIRED_CHECK_SKIPPED` 点名必须通过的检查被跳过 / `CHECK_FAILED` / `CHECK_ERROR` / `IMAGES_MISSING`
+- `recoverable: true` 表示补齐前置条件（装渲染器、给基线）后重跑即可，文档本身未必有问题
+
+### 退出码
+- `0` 全部适用检查 PASS，且点名必须通过的检查都已通过
+- `1` 有检查 FAIL/ERROR、点名必须通过的检查被跳过，或缺图
+
+---
+
 ## render.py - Markdown 渲染为正式文档
 
 ### 用法

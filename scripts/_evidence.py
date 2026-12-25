@@ -19,7 +19,7 @@ from datetime import datetime
 
 from _shared import __version__
 from _shared import sha256_file as _sha256_file
-from _verify import PASS, SKIP
+from _verify import ERROR, FAIL, PASS, SKIP
 
 _PANDOC_VERSION_CACHE = None
 
@@ -287,7 +287,9 @@ def verify_manifest(evidence_dir: str, docx_path: str = None, pdf_path: str = No
             )
     # 2. 目录里多出的、清单没盖住的文件
     for name in sorted(os.listdir(evidence_dir)):
-        if name == "signature" or not os.path.isfile(os.path.join(evidence_dir, name)):
+        if name in ("signature", BUILD_SUMMARY_NAME) or not os.path.isfile(
+            os.path.join(evidence_dir, name)
+        ):
             continue
         if name not in listed:
             add("EXTRA_FILE", f"{name} 在证据目录里，但清单没有记录")
@@ -331,6 +333,73 @@ def verify_manifest(evidence_dir: str, docx_path: str = None, pdf_path: str = No
                 add("PDF_MISMATCH", "这份 PDF 不是验收过的那份（sha256 不符）")
     res["ok"] = not res["problems"]
     return res
+
+
+# build.py 在 signature 之后写进证据目录的汇总（它要读 signature 落盘后的结果），
+# 清单盖不到它；verify_manifest 对这个名字单独放行。
+BUILD_SUMMARY_NAME = "build.json"
+
+SUMMARY_SCHEMA = 1
+
+
+def summarize(report: dict, required=()) -> dict:
+    """把 report.json 压成给 Agent / CI 的结论：status + summary + checks + issues。
+
+    required：必须通过的检查名（--require / build --verify 的默认名单）。名单内
+    SKIP 也算未满足——没查到不等于合格。
+
+    issues 的 code：
+      REQUIRED_CHECK_SKIPPED  点名必须通过的检查被跳过（装渲染器 / 给 --source-md 后可恢复）
+      CHECK_FAILED / CHECK_ERROR  任一检查 FAIL / ERROR（不论是否点名）
+    status 的口径：
+      failed  任一检查 FAIL/ERROR
+      partial  没失败，但点名必须通过的检查被跳过（覆盖不全，装渲染器等之后可恢复）
+      ok      其余情况（没点名的检查被跳过算「不适用」，不算缺口）
+    只做归纳，不改变任何检查结论。
+    """
+    checks = report.get("checks", {})
+    issues = []
+    failed = skipped = 0
+    for name, chk in checks.items():
+        status = chk.get("status")
+        if status == SKIP:
+            skipped += 1
+        elif status != PASS:
+            failed += 1
+        if name in required and status != PASS:
+            issues.append(
+                {
+                    "code": "REQUIRED_CHECK_SKIPPED" if status == SKIP else "CHECK_FAILED",
+                    "check": name,
+                    "severity": "error",
+                    "recoverable": status == SKIP,
+                    "message": chk.get("message", ""),
+                }
+            )
+        elif status in (FAIL, ERROR):
+            issues.append(
+                {
+                    "code": "CHECK_ERROR" if status == ERROR else "CHECK_FAILED",
+                    "check": name,
+                    "severity": "error",
+                    "recoverable": False,
+                    "message": chk.get("message", ""),
+                }
+            )
+    # 没点名的检查被跳过（无目录的 toc_field、无基线的 visual_drift）是「不适用」，
+    # 不影响结论；点名必须通过的检查被跳过才是覆盖缺口。
+    unmet_skip = any(i["code"] == "REQUIRED_CHECK_SKIPPED" for i in issues)
+    status = "failed" if failed else "partial" if unmet_skip else "ok"
+    return {
+        "schema": SUMMARY_SCHEMA,
+        "status": status,
+        "summary": dict(report.get("summary", {})),
+        "checks": {
+            n: {"status": c.get("status"), "message": c.get("message", "")}
+            for n, c in checks.items()
+        },
+        "issues": issues,
+    }
 
 
 def _write_signature(report: dict, out_dir: str, docx_path: str, report_path: str):

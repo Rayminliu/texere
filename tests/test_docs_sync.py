@@ -34,6 +34,7 @@ ARGPARSE_SCRIPTS = [
     "finalize.py",
     "align_tables.py",
     "verify_evidence.py",
+    "build.py",
 ]
 SKIP_OPTIONS = {"--help"}
 

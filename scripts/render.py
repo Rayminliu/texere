@@ -515,21 +515,27 @@ def _resource_paths(src_root, cfg):
 
 
 def _export_and_check(out_docx, renderer_name, want_check, keep_pages, tmp, require_renderer=True):
-    """导 PDF（刷域写回），并按需跑 check_pdf.py 目视验收；返回 (pdf 路径, RenderResult)。
+    """导 PDF（刷域写回），并按需跑 check_pdf.py 目视验收；返回 (pdf, RenderResult, 渲染器可用)。
 
     require_renderer=False（build --verify 用）：渲染器不可用或导出失败都不退出，
-    返回 (None, res) 让调用方决定——docx 已经是合格产物，PDF 相关验收记 SKIP。
+    返回 (None, res, 可用?) 让调用方决定——docx 已经是合格产物，PDF 相关验收记 SKIP。
     """
     pdf = os.path.splitext(out_docx)[0] + ".pdf"
     rndr = get_renderer(renderer_name)
     if not require_renderer:
-        ok, why = type(rndr).available()
+        # Fake 等测试适配器没有 available()：与 validate 同样探测，没有就当「可用性未知」
+        _avail = getattr(type(rndr), "available", None)
+        ok, why = _avail() if callable(_avail) else (True, "")
         if not ok:
             print(
                 "[warn] 渲染器不可用（%s）：%s；本次不导 PDF，PDF 相关验收将跳过"
                 % (renderer_name, why)
             )
-            return None, RenderResult(ok=False, pdf=None, renderer_name=renderer_name, errors=[why])
+            return (
+                None,
+                RenderResult(ok=False, pdf=None, renderer_name=renderer_name, errors=[why]),
+                False,
+            )
     res = rndr.render(out_docx, pdf, save_updated_fields=True)
     if not res.ok:
         if not require_renderer:
@@ -537,7 +543,7 @@ def _export_and_check(out_docx, renderer_name, want_check, keep_pages, tmp, requ
                 "[warn] PDF 导出失败（%s）：%s；PDF 相关验收将跳过"
                 % (renderer_name, (res.errors[0] if res.errors else "未知错误"))
             )
-            return None, res
+            return None, res, True
         sys.exit(
             "PDF 导出失败（%s）：%s"
             % (renderer_name, (res.errors[0] if res.errors else "未知错误"))
@@ -551,7 +557,7 @@ def _export_and_check(out_docx, renderer_name, want_check, keep_pages, tmp, requ
         pages_dir = os.path.join(os.path.dirname(os.path.abspath(pdf)), "check_pages")
         if os.path.isdir(pages_dir) and not keep_pages:
             shutil.move(pages_dir, os.path.join(tmp, "check_pages"))
-    return pdf, res
+    return pdf, res, True
 
 
 def _page_count(pdf):
@@ -601,12 +607,14 @@ def render(
     keep_pages=False,
     work_mode="auto",
     require_renderer=True,
+    summary=True,
 ):
     """渲染编排：读配置 → 合并 md → pandoc 出正文 → post 排版 → 可选导 PDF 验收。
 
     返回结果字典（build.py 复用同一次导出的 PDF 与合并正文做完整验收）：
       docx / pdf（未导出为 None）/ merged（all.md 的正文，已套 content_fixes）/
-      src_root / resource_paths / reference / render_res / images_ok。
+      src_root / resource_paths / reference / render_res / renderer_ok / images_ok。
+    summary=False 不打「✓ 完成」行（build 自己汇总）。
     缺图不在这里退出：images_ok=False 交给调用方（main 退出码 1）。
     require_renderer 见 _export_and_check。
     """
@@ -641,8 +649,9 @@ def render(
 
     pdf = None
     render_res = None
+    renderer_ok = False
     if want_pdf:
-        pdf, render_res = _export_and_check(
+        pdf, render_res, renderer_ok = _export_and_check(
             out_docx, renderer_name, want_check, keep_pages, tmp, require_renderer
         )
     # 缺图时不在 check_images 里立即退出：先走完 PDF 导出与 --check（用户恰恰需要
@@ -657,7 +666,7 @@ def render(
         wd.settle(_Workdir.DISCARD)
     # 最后一行永远回答用户真正想问的：成功了吗、文件在哪、几页
     # （缺图时不打：这份件不合格，退出码由 main 定）
-    if images_ok:
+    if images_ok and summary:
         _print_summary(out_docx, pdf, want_check, keep_pages, renderer_name)
     return {
         "docx": out_docx,
@@ -667,6 +676,8 @@ def render(
         "resource_paths": uniq,
         "reference": ref,
         "render_res": render_res,
+        "renderer_ok": bool(pdf) and renderer_ok,
+        "renderer_available": renderer_ok if want_pdf else False,
         "images_ok": images_ok,
     }
 

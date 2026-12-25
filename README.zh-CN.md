@@ -474,6 +474,7 @@ pre-commit run --all-files                   # 手动跑：lint + 格式 + 不�
 
 | 路径 | 职责 |
 |---|---|
+| `scripts/build.py` | 一条命令交付：渲染 → 只导一次 PDF → 完整 9 项验收 → 证据（`--verify`、`--json`） |
 | `scripts/render.py` | 入口：合并 md → pandoc → post.py →（可选）finalize / check |
 | `scripts/renderers.py` | 渲染器适配器（docx → PDF）：Word / WPS 走 COM，LibreOffice 走无头 soffice——同一契约，每次运行可选 |
 | `scripts/post.py` | 后处理：封面注入、目录域、分节页码、页眉页脚、表格规则、题注样式；手写 OOXML 按 ECMA-376 顺序插入 |

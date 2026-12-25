@@ -33,6 +33,7 @@ CLI_FACADES = {
     "post",
     "render",
     "snapshot",
+    "build",
     "validate",
     "verify_evidence",
 }

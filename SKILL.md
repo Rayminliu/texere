@@ -27,8 +27,14 @@ python scripts/render.py --doctor     # environment self-check: pandoc / deps / 
 python scripts/render.py --src examples/tender --out bid.docx --config examples/tender/config.json --pdf
 #    out-of-the-box demo: bundled example, nothing to configure; then --src your own chapters/
 
+python scripts/build.py --src chapters/ --out bid.docx --config cfg.json --verify --json
+#    DELIVERY ENTRY: render → export PDF once → all 9 checks → evidence/, one exit code.
+#    --json prints one JSON verdict on stdout. Prefer this over render+validate by hand:
+#    it validates the delivered PDF and the merged text, so source/image checks never SKIP.
+
 python scripts/render.py --src chapters/ --out bid.docx --config cfg.json --pdf --check
-#    --src takes a directory (merged in filename order) or a single .md
+#    render only. --check is NOT full validation (blank pages + screenshots) — follow
+#    with validate.py, or just use build.py --verify. --src takes a directory or a single .md
 
 python scripts/validate.py bid.docx --out evidence/          # 9-check gate + evidence package
 python scripts/patch.py bid.docx patch.json --dry-run        # then --apply --validate
