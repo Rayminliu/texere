@@ -73,6 +73,10 @@ class TestPackageIntegrity:
                 sys.executable,
                 os.path.join(KIT, "scripts", "validate.py"),
                 str(bad_docx),
+                # 必须显式给 --out：缺省是仓库根目录的 evidence/（入库的演示回执），
+                # 不带它每跑一次就改写入库的 report.json / signature
+                "--out",
+                str(tmp_path / "ev"),
             ],
             capture_output=True,
             text=True,

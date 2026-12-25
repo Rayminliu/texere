@@ -482,6 +482,7 @@ pre-commit run --all-files                   # 手动跑：lint + 格式 + 不�
 | `scripts/check_pdf.py` | PyMuPDF：空白页检测（超阈值 exit 1）+ 渲染页面 PNG 供目视 |
 | `scripts/validate.py` | 统一验证入口：9 项自动检查、结构化报告、证据包 |
 | `scripts/snapshot.py` | PDF 版式快照回归：逐像素比对 `baselines/`，漂移即 exit 1 |
+| `scripts/verify_evidence.py` | 复核证据包：重算 `signature` 清单的每个 sha256，对不上即 exit 1 |
 | `scripts/make_previews.py` | 重生示例画廊图（逐个渲染示例，挑选代表页） |
 | `scripts/make_hero.py` | 从已入库素材合成 README 首屏 Hero 图（仅用 PyMuPDF，不需 Word / pandoc） |
 | `scripts/patch.py` | 对 agent 友好的 Patch API：声明式操作、dry-run、哈希前置条件、评估 |

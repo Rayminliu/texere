@@ -30,7 +30,6 @@
 
 输出:
   - report.json: 结构化验证报告
-  - diff.pdf: 差异高亮 PDF (如有基线)
   - page-XXX.png: 抽样截图
   - signature: SHA256 校验清单（checksum manifest，非密码学签名；含 docx 与 report 的 hash）
 """
@@ -51,7 +50,14 @@ try:
 except ImportError:
     pymupdf = None
 from _compile import _outside_code_fences
-from _evidence import _new_report, _tally, _write_report, _write_signature
+from _evidence import (
+    _new_report,
+    _tally,
+    _write_report,
+    _write_signature,
+    purge_stale_screenshots,
+    unmet_required,
+)
 from _shared import (
     DEFAULT_MAX_DIFF,
     SPARSE_OK_RE,
@@ -727,9 +733,13 @@ def generate_evidence_package(
     清理时不动它。渲染器身份取自传入的 RenderResult。
     """
     os.makedirs(out_dir, exist_ok=True)
+    # 上一轮的截图不许冒充本次证据（见 _evidence.purge_stale_screenshots）
+    stale = purge_stale_screenshots(out_dir)
 
     # 1. 结构化报告骨架
     report = _new_report(docx_path, profile, config_path, reference_doc)
+    if stale["removed"] or stale["stuck"]:
+        report["metadata"]["stale_screenshots"] = stale
 
     # 2. Word 只启动一次：导出共享 PDF，后面的页码/空白页/视觉比对/截图都用它
     tmp_dir = tempfile.mkdtemp(prefix="texere_validate_")
@@ -818,6 +828,19 @@ def generate_evidence_package(
         ]
 
         _run_checks(report, checks)
+
+        # 源与产物的 hash 进证据：清单据此把「哪份源、哪份 PDF」和这份 docx 对上
+        if source_md and os.path.isfile(source_md):
+            report["metadata"]["source_sha256"] = _sha256_file(source_md)
+        if shared_pdf and os.path.exists(shared_pdf):
+            pdf_meta = {"sha256": _sha256_file(shared_pdf), "pages": None}
+            if pymupdf is not None:
+                try:
+                    with pymupdf.open(shared_pdf) as _d:
+                        pdf_meta["pages"] = _d.page_count
+                except Exception:
+                    pass
+            report["metadata"]["pdf"] = pdf_meta
 
         # 3b. profile 契约断言（仅在 --enforce-profile 时计入门禁）
         if enforce_profile:
@@ -924,8 +947,17 @@ def main():
     ap.add_argument("--expected-hash", help="Expected SHA256 hash of the docx artifact")
     ap.add_argument(
         "--source-md",
-        help="Source Markdown (.md or a directory's merged text): enables real body-text "
-        "equivalence checking instead of the weaker artifact hash",
+        help="Source Markdown (a single .md file): enables real body-text "
+        "equivalence checking instead of the weaker artifact hash; its sha256 goes into the evidence",
+    )
+    ap.add_argument(
+        "--require",
+        nargs="+",
+        default=None,
+        metavar="CHECK",
+        help="必须通过的检查项（名字同 report.json 的 checks 键，如 source_content "
+        "image_embedding）：名单内任何一项不是 PASS（含 SKIP）即退出 1，不受 "
+        "--acceptance-mode 影响",
     )
     ap.add_argument(
         "--resource-paths",
@@ -1020,6 +1052,19 @@ def main():
     # 打印报告
     print_report(report, quiet=a.quiet)
 
+    # --require：点名的检查必须 PASS。SKIP 也算未满足——「必须通过」=「查了且合格」。
+    unmet = []
+    if a.require:
+        unknown = [n for n in a.require if n not in report["checks"]]
+        if unknown:
+            sys.exit(
+                "--require 里有报告不存在的检查项：%s（可用名字见上方输出或 report.json 的 checks）"
+                % ", ".join(unknown)
+            )
+        unmet = unmet_required(report, a.require)
+        for name, status, message in unmet:
+            print(f"⛔ 必须通过的检查未通过：{name} [{status}] {message}")
+
     # 0.9.3：策略模式的结论行（只在 --acceptance-mode 时出现，不扰动默认输出契约）
     verdict = report.pop("_acceptance_verdict", None)
     if a.acceptance_mode and verdict is not None:
@@ -1046,6 +1091,8 @@ def main():
     # 有 --acceptance-mode：门禁结论由 verdict 决定（核心不变量与 ERROR 已在
     # policy.evaluate 里 fail-close：契约层 FAIL 可被 advisory 降级为 WARN，
     # 但「无法判定」与核心失败永远到不了 WARN）。
+    if unmet:
+        sys.exit(1)
     if a.acceptance_mode:
         sys.exit(0 if verdict == "WARN" or verdict == "PASS" else 1)
     sys.exit(0 if report["summary"]["failed"] == 0 else 1)

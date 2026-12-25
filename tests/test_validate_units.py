@@ -1302,3 +1302,97 @@ class TestReusedPdf:
         )
         # 说好复用的 PDF 不存在：查不了不算通过
         assert report["checks"]["renderer_acceptance"]["status"] == v.FAIL
+
+
+class TestEvidenceHardening:
+    """0.9.4 证据加固：旧截图隔离、源/PDF hash 入证据、--require。"""
+
+    def test_stale_screenshots_do_not_leak_into_new_manifest(
+        self, tmp_path, make_docx, noop_renderer, monkeypatch
+    ):
+        docx = make_docx("doc.docx", ["正文一段"])
+        out = tmp_path / "ev"
+        out.mkdir()
+        # 上一轮验的是长文档：中间页截图 page-136.png 留在了目录里
+        stale = out / "page-136.png"
+        stale.write_bytes(b"old run")
+        # 名字不属本工具命名模式的文件不动
+        mine = out / "page-notes.png"
+        mine.write_bytes(b"not ours")
+
+        def no_shots(pdf, dst):
+            return []
+
+        monkeypatch.setattr(v, "_write_screenshots", no_shots)
+        report = v.generate_evidence_package(docx, str(out), renderer=noop_renderer)
+        assert not stale.exists()
+        assert mine.exists()
+        assert report["metadata"]["stale_screenshots"]["removed"] == ["page-136.png"]
+        sig = (out / "signature").read_text(encoding="utf-8")
+        assert "page-136.png" not in sig
+
+    def test_undeletable_stale_screenshot_is_recorded(
+        self, tmp_path, make_docx, noop_renderer, monkeypatch
+    ):
+        docx = make_docx("doc.docx", ["正文一段"])
+        out = tmp_path / "ev"
+        out.mkdir()
+        (out / "page-004.png").write_bytes(b"locked by an image viewer")
+
+        import _evidence
+
+        def locked(p):
+            raise PermissionError("in use")
+
+        monkeypatch.setattr(_evidence.os, "remove", locked)
+        monkeypatch.setattr(v, "_write_screenshots", lambda pdf, dst: [])
+        report = v.generate_evidence_package(docx, str(out), renderer=noop_renderer)
+        assert report["metadata"]["stale_screenshots"] == {
+            "removed": [],
+            "stuck": ["page-004.png"],
+        }
+
+    def test_source_hash_enters_evidence(self, tmp_path, make_docx, noop_renderer):
+        docx = make_docx("doc.docx", ["正文一段足够长的正文内容"])
+        md = tmp_path / "src.md"
+        md.write_text("正文一段足够长的正文内容\n", encoding="utf-8")
+        out = str(tmp_path / "ev")
+        report = v.generate_evidence_package(docx, out, renderer=noop_renderer, source_md=str(md))
+        assert report["metadata"]["source_sha256"] == v._sha256_file(str(md))
+        assert "source_sha256: %s" % report["metadata"]["source_sha256"] in (
+            open(os.path.join(out, "signature"), encoding="utf-8").read()
+        )
+
+    def test_require_counts_skip_as_unmet(self, tmp_path, make_docx, noop_renderer):
+        from _evidence import unmet_required
+
+        docx = make_docx("doc.docx", ["正文一段"])
+        report = v.generate_evidence_package(docx, str(tmp_path / "ev"), renderer=noop_renderer)
+        assert unmet_required(report, ["package_integrity", "section_count"]) == []
+        unmet = unmet_required(
+            report, ["package_integrity", "source_content", "renderer_acceptance"]
+        )
+        assert [(n, s) for n, s, _ in unmet] == [
+            ("source_content", v.SKIP),
+            ("renderer_acceptance", v.SKIP),
+        ]
+
+    @pytest.mark.word
+    def test_cli_require_exits_1_on_skip_and_rejects_unknown_name(
+        self, tmp_path, make_docx, noop_renderer
+    ):
+        import subprocess
+
+        docx = make_docx("doc.docx", ["正文一段"])
+        exe = os.path.join(SCRIPTS, "validate.py")
+        base = [sys.executable, exe, docx, "--out", str(tmp_path / "ev"), "--quiet"]
+        # 本机有 Word 时 renderer_acceptance 可能 PASS，故点名必然 SKIP 的 source_content
+        r = subprocess.run(
+            base + ["--require", "source_content"], capture_output=True, text=True, encoding="utf-8"
+        )
+        assert r.returncode == 1
+        assert "必须通过的检查未通过：source_content" in r.stdout
+        r2 = subprocess.run(
+            base + ["--require", "source_contnet"], capture_output=True, text=True, encoding="utf-8"
+        )
+        assert r2.returncode != 0 and "source_contnet" in (r2.stdout + r2.stderr)

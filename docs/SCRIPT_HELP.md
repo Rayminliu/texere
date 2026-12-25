@@ -134,7 +134,7 @@ python scripts/validate.py bid.docx --quiet
 - `--profile <file>`: Profile JSON，附进证据包报告（可声明 baseline_dir）
 - `--baseline <dir>`: 视觉基线目录（页图 p001.png…，与 snapshot.py 同口径 dpi=100 比对）
 - `--expected-hash <hash>`: 期望的 docx 文件 SHA256（产件级，只证明字节未变）
-- `--source-md <file>`: 源 Markdown，开启正文等价性比对（比 hash 强得多，见下）
+- `--source-md <file>`: 源 Markdown（单个 .md 文件），开启正文等价性比对（比 hash 强得多，见下）；其 sha256 进证据
 - `--resource-paths <DIR [DIR …]>`: 逐图身份校验的额外源图目录（src 目录及其子目录已自动搜索，
   与 render 的图片搜索同一套口径）
 - `--sample-visual`: 视觉比对只比首 / 中 / 尾三页（默认逐页全量）
@@ -149,7 +149,18 @@ python scripts/validate.py bid.docx --quiet
 - `--renderer <word|libreoffice|wps>`: PDF 导出渲染器（默认 word；PDF 相关验收随之切换）
 - `--config <file>`: 渲染时的 config.json——其 sha256 进证据（provenance：哪份契约）
 - `--reference <file>`: 渲染时的 reference docx——其 sha256 进证据（provenance：哪个模板）
+- `--require <CHECK [CHECK …]>`: 必须通过的检查项（名字同 report.json 的 `checks` 键，如
+  `source_content image_embedding`）。名单内任何一项不是 PASS 即退出 1，SKIP 也算未满足；
+  不受 `--acceptance-mode` 影响。写错名字直接报错退出
 - `--quiet`: 静默模式
+
+### 证据包里记了什么（0.9.4）
+- `signature`（校验清单，不是密码学签名）：`document_hash`、`report_hash`、`pdf_sha256` /
+  `pdf_pages`（验收过的 PDF）、`source_sha256`（给了 `--source-md` 时）、`config_sha256`、
+  `reference_sha256`、`pandoc_version`，以及目录内每个文件的 `file[名]: sha256`
+- 验收开始时先清掉目录里上一轮的 `page-NNN.png`，旧截图不会混进新清单；删不掉的记进
+  `metadata.stale_screenshots`
+- 交付前用 `verify_evidence.py` 复核一遍，见下
 
 ### 验证项（9 项）
 
@@ -608,6 +619,39 @@ python scripts/align_tables.py --check chapters/*.md
 - 单元格内容逐字保留（仅首尾空白归一，pandoc 不感知；写回前自校验）
 - 跳过代码围栏内内容；pipe table 不碰；保留块内缩进与 `===` 表头分隔行
 - 解析失败（列数错乱/单元格内代码围栏）→ 报错退出，绝不猜测性修复
+
+---
+
+## verify_evidence.py - 复核验收证据
+
+### 用法
+```bash
+python scripts/verify_evidence.py <证据目录> [--docx 交付.docx] [--pdf 交付.pdf] [--json]
+```
+
+### 示例
+```bash
+# 证据包自写出后动过没有
+python scripts/verify_evidence.py evidence/
+
+# 交付的这两份就是验过的那两份
+python scripts/verify_evidence.py evidence/ --docx bid.docx --pdf bid.pdf
+
+# 给 Agent / CI
+python scripts/verify_evidence.py evidence/ --json
+```
+
+### 功能
+- 重算 `signature` 清单里每个文件的 sha256 并逐项比对（`report.json`、全部截图）
+- 核对清单记的 `checks_passed` / `checks_skipped` 与 `report.json` 的 summary 一致
+- 清单没盖住的文件（混进来的旧截图等）、清单里有但目录里没有的文件，都算问题
+- `--docx` / `--pdf`：核对交付物与清单记录的 hash——「交付的就是验过的」由这一步落实
+- 它挡的是事后误改与旧文件混入；清单与文件能被一起重写，挡不了蓄意伪造
+- 只复核 `validate.py` 的证据包；`patch.py` 的 `signature` 是另一种格式，会被拒绝
+
+### 退出码
+- `0` 清单与文件全部一致
+- `1` 有对不上的地方，或目录里没有清单
 
 ---
 

@@ -34,6 +34,7 @@ CLI_FACADES = {
     "render",
     "snapshot",
     "validate",
+    "verify_evidence",
 }
 
 # 顶层或函数内缩进的 import / from-import，取被导入模块的根名。

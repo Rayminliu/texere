@@ -530,6 +530,7 @@ documented there, or if SCRIPT_HELP invents one that doesn't exist.
 | `scripts/check_pdf.py` | PyMuPDF: blank-page detection (exits 1 over threshold) + renders page PNGs for review |
 | `scripts/validate.py` | Unified validation entry — 9 automated checks, structured report, evidence package |
 | `scripts/snapshot.py` | PDF layout snapshot regression: pixel comparison against `baselines/`, exits 1 on drift |
+| `scripts/verify_evidence.py` | Re-verify an evidence package: recompute every sha256 in the `signature` manifest, exit 1 on mismatch |
 | `scripts/make_previews.py` | Regenerate the examples gallery images (renders each example, picks a representative page) |
 | `scripts/make_hero.py` | Compose the README hero image from committed assets (PyMuPDF only, no Word / pandoc) |
 | `scripts/patch.py` | Agent-friendly Patch API — declarative operations, dry-run, hash precondition, assessment |
