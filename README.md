@@ -98,7 +98,7 @@ report — same fields and check names as any real run:
 ```json
 {
   "metadata": {
-    "document": "bid.docx", "tool_version": "0.9.3",
+    "document": "bid.docx", "tool_version": "0.9.4",
     "pandoc_version": "pandoc 3.11",
     "renderer": { "name": "Microsoft Word" }
   },
@@ -255,6 +255,11 @@ The five flows you'll actually run; every flag for every script lives in
 # 0. Environment
 python scripts/render.py --doctor                                # self-check: pandoc / deps / Word engine
 
+# Delivery shortcut: one command does render + export + all 9 checks + evidence.
+# Exports the PDF once and validates *that* PDF; exit 1 if a required check fails or is skipped.
+python scripts/build.py --src chapters/ --out bid.docx --config cfg.json --verify --json
+
+# The same steps by hand (what build.py runs for you):
 # 1. Render Markdown → DOCX + PDF + visual check (--check implies --pdf)
 python scripts/render.py --src chapters/ --out bid.docx --config cfg.json --pdf --check
 #    --keep-work keeps all.md / body.docx / check_pages/ so rework edits the
@@ -263,6 +268,7 @@ python scripts/render.py --src chapters/ --out bid.docx --config cfg.json --pdf 
 # 2. Accept before delivery (9 checks → report.json + screenshots + manifest)
 python scripts/validate.py bid.docx --out evidence/
 python scripts/validate.py bid.docx --profile profiles/formal-cn-v1.json   # + visual drift vs baseline
+python scripts/verify_evidence.py evidence/ --docx bid.docx --pdf bid.pdf        # re-verify the evidence package
 
 # 3. Edit an existing docx (targeted; the editing chain, opposite contract)
 python scripts/edit.py bid.docx --replace "工期=进度" --verify

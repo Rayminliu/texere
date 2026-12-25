@@ -93,7 +93,7 @@ flowchart LR
 ```json
 {
   "metadata": {
-    "document": "bid.docx", "tool_version": "0.9.3",
+    "document": "bid.docx", "tool_version": "0.9.4",
     "pandoc_version": "pandoc 3.11",
     "renderer": { "name": "Microsoft Word" }
   },
@@ -239,6 +239,11 @@ Pandoc 生成 DOCX，texere 在此之外还做五件事：
 # 0. 环境
 python scripts/render.py --doctor                                # 自检：pandoc / 依赖 / Word 引擎
 
+# 交付捷径：一条命令完成渲染 + 导 PDF + 全部 9 项验收 + 证据。
+# PDF 只导出一次并验收这份 PDF；必须通过的检查失败或被跳过即退出 1。
+python scripts/build.py --src 章节目录 --out 标书.docx --config cfg.json --verify --json
+
+# 也可以手动分步跑（build.py 替你做的就是这三步）：
 # 1. 正式渲染（--check 会自动补 --pdf）
 python scripts/render.py --src 章节目录 --out 标书.docx --config cfg.json --pdf --check
 #    加 --keep-work 会留下 all.md / body.docx / check_pages/，返修时直接用
@@ -247,6 +252,7 @@ python scripts/render.py --src 章节目录 --out 标书.docx --config cfg.json 
 # 2. 交付前验收（9 项检查 → report.json + 截图 + 签名）
 python scripts/validate.py 标书.docx --out evidence/
 python scripts/validate.py 标书.docx --profile profiles/formal-cn-v1.json   # 加版式基线比对
+python scripts/verify_evidence.py evidence/ --docx 标书.docx --pdf 标书.pdf     # 复核证据包
 
 # 3. 编辑已有 docx（定点改动，属编辑链路，契约相反）
 python scripts/edit.py 标书.docx --replace "工期=进度" --verify

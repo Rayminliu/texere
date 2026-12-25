@@ -28,7 +28,71 @@
 > 是功能版本，近半年保持每周量级的提交。实际执行的模式是**问题驱动的小步演进**
 > （新功能仅在确有未覆盖的真实需求时进入核心），本表如实更正，不再自称维护模式。
 
-## 未发布
+## 0.9.4 — 2026-12-26 — 可信度：一条命令交付、PDF 只验一次、证据可复核
+
+对 0.9.3 做静态检查时发现的几处「可信度缺口」：被验收的 PDF 不是交付的那份（`render --pdf`
+导一次、`validate` 再导一次，且验完即删，证据里没有 PDF 的 hash）；证据目录复用时上一轮的
+截图会混进新清单；`--check` 与 `validate` 对空白页、缺图的口径不同；SKIP 不影响退出码。
+本轮不碰九项检查的名单与判定，只让「验过什么、验的是哪份」变得可证。
+
+### 一条命令交付：`scripts/build.py`
+
+    python scripts/build.py --src chapters/ --out bid.docx --config cfg.json --verify --json
+
+渲染 → 真机导 PDF → 全部 9 项验收 → 证据包，PDF **只导出一次**：验收吃的就是交付的那份
+PDF，其 sha256 进清单（`pdf_sha256` / `pdf_pages`）。验收拿到的是合并后的正文（已套
+`content_fixes`），所以 `source_content` / `image_embedding` 不再因为没有 `--source-md` 被跳过。
+
+- **必须通过的检查**：`source_content`、`image_embedding`、`page_numbering`、`blank_pages`、
+  `renderer_acceptance`（给了 `--baseline` 再加 `visual_drift`）。被跳过也算未满足。
+- **没有渲染器的机器**：docx 照常产出，PDF 相关四项记 SKIP，**退出码 1**——没验收过的件不冒充合格。
+- **`--json`**：stdout 只有一份结论（`status: ok | partial | failed`、`artifacts`、`summary`、
+  `checks`、带 `code` / `recoverable` 的 `issues`），证据目录同时落 `build.json`。
+- 不带 `--verify` 时等同于 `render.py --pdf`。`render.py` 与 `validate.py` 照旧可单独调用。
+
+### 证据加固
+
+- **`scripts/verify_evidence.py`**：重算 `signature` 清单里每个文件的 sha256 并逐项比对；
+  `--docx` / `--pdf` 核对交付的就是验过的那份。此前清单只能写、没有命令能复核。
+- **旧截图隔离**：验收开始先清掉证据目录里上一轮的 `page-NNN.png`（删不掉的记进
+  `metadata.stale_screenshots`）。此前先验长文档、再验短文档，旧的中间页截图会被盖进新清单。
+- 清单与 `report.json` 新增 `source_sha256`。
+- **`validate.py --require`**：点名的检查不是 PASS（含 SKIP）即退出 1，不受 `--acceptance-mode` 影响。
+
+### 口径统一
+
+- **图片计数**：`render.py` 的缺图自检改数 `a:blip`（含浮动图），与 `validate` 的
+  `image_embedding` 同一来源（`_verify.docx_image_shas`）。此前全是浮动图的文档 `render`
+  报「缺图」退出 1，`validate` 却 PASS。
+- **空白页判定**：`_verify.find_blank_pages` 成为单一来源，`validate.blank_pages` 与
+  `check_pdf.py` 共用（10 字阈值、有图豁免、签章页豁免，`_shared.BLANK_PAGE_CHARS`）。
+  此前 `--check` 不认签章页豁免，同一页 `validate` 放行、`--check` 判失败。
+  `--check` 保留更严的 60 字近空白门槛，结论永远等于或严于 `validate`。
+
+### 机器可读输出
+
+- **`validate.py --json`**：结论 JSON（人读报告转 stderr），退出码与不带 `--json` 时相同。
+- **`render.py --doctor --json`**：每个依赖带 `ok` / `required`，`pipeline` 给出三条管线的就绪度。
+  `required: false` 的行（备选渲染器、可选依赖）缺失不需要行动——此前 agent 把这一行读成
+  验收前置条件去装 LibreOffice（0.9.3 记录过的事故）。`--doctor` 与 `--src` / `--out` 互斥。
+
+### 编辑链
+
+- **`edit.py --review`**：保存后重新打开输出文件，与编辑前逐段比对（正文、表格单元格、页眉页脚），
+  报告改动 / 新增 / 删除 / 未变的段落数与每处改动的位置、前后文本，`--evidence` 时写入 `review`。
+  整文件 sha256 只能证明「文件变了」，证明不了「没点名的地方没被动」。
+  边界：只比段落文本与段落样式，字符级格式变化检测不到。
+
+### 修正
+
+- `validate.py` 文档字符串提到但不存在的 `diff.pdf` 已删；`--source-md` 的帮助改为只接受单个 `.md`（与实现一致）。
+- `tests/test_validate.py::test_corrupted_package_exits` 补 `--out`：它此前一直改写入库的 `evidence/` 演示回执。
+
+### 兼容性
+
+九项检查的名单、判定与 `report.json` 顶层结构不变；`signature` 只增行。三处行为变化：
+`build.py` 的退出码口径（如上）；`--check` 对签章页不再误报；`render.py` 不再把全浮动图的文档报成缺图。
+
 
 ### 渲染器探测按宿主路径校验引擎身份（WPS 伪装成 Word 的实测事故）
 
