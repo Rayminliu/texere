@@ -21,6 +21,9 @@ report where SKIP is never counted as PASS.
 
 ```bash
 python scripts/render.py --doctor     # environment self-check: pandoc / deps / renderer
+python scripts/render.py --doctor --json   # same facts as JSON for Agents: every row carries
+#    `required`; rows with required=false (alternate renderers, optional deps) never need
+#    action. `pipeline` says which of docx / pdf / check are READY. Prefer this form.
 #    word is the default renderer; libreoffice/wps rows are OPTIONAL fallbacks for
 #    machines without Office — never install LibreOffice when Word or WPS is present.
 

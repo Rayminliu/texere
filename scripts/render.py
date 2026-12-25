@@ -237,10 +237,20 @@ def _pandoc():
     return exe, m.group(1) if m else "?"
 
 
-def doctor():
-    """环境自检：pandoc / Python 依赖 / Word。缺核心依赖时退出码 1。"""
-    # 僵尸 Word 检查必须在渲染器探测**之前**（外部审计 R2 #3：available() 会起 COM，
-    # 既有 WINWORD 实例恰恰可能干扰探测本身——告警晚了就没意义）
+def doctor_facts() -> dict:
+    """环境自检的事实采集（不打印、不退出）：依赖逐项状态 + 三条管线的就绪度。
+
+    doctor() 把它排成表；--json 原样输出。拆开是为了让 Agent 拿到结构而不是解析
+    对齐过的文本——此前 agent 把「备选渲染器:libreoffice 缺失」读成验收前置条件，
+    去 winget 装几百 MB（真实事故）。JSON 里 `required: false` 明说这一行不需要行动。
+    """
+    facts = {
+        "zombie_word": False,
+        "pandoc_tested_range": None,
+        "dependencies": [],
+        "pipeline": {},
+        "install_hint": None,
+    }
     if os.name == "nt":
         try:
             tl = subprocess.run(
@@ -250,16 +260,13 @@ def doctor():
                 encoding="utf-8",
                 errors="replace",
             )
-            if "WINWORD.EXE" in (tl.stdout or ""):
-                print("[warn] 检测到已在运行的 WINWORD.EXE——既有实例可能干扰 COM 探测与导出；")
-                print("       若 PDF 导出异常，先关闭所有 Word 再试。")
+            facts["zombie_word"] = "WINWORD.EXE" in (tl.stdout or "")
         except Exception:
             pass  # tasklist 不可用（非 Windows / 精简环境）时静默跳过
 
-    rows = []
-
+    rows = []  # (name, state, ok, required)
     exe, ver = _pandoc()
-    rows.append(("pandoc", "%s  %s" % (ver, exe) if ver else "缺失（核心）", bool(ver)))
+    rows.append(("pandoc", "%s  %s" % (ver, exe) if ver else "缺失（核心）", bool(ver), True))
 
     for mod, label, core in (
         ("docx", "python-docx", True),
@@ -269,9 +276,9 @@ def doctor():
     ):
         try:
             importlib.import_module(mod)
-            rows.append((label, "已安装", True))
+            rows.append((label, "已安装", True, core))
         except Exception:
-            rows.append((label, "缺失" + ("（核心）" if core else "（可选）"), not core))
+            rows.append((label, "缺失" + ("（核心）" if core else "（可选）"), not core, core))
 
     word_ok, word_why = False, "未探测"
     for _name in SUPPORTED_RENDERERS:
@@ -281,41 +288,77 @@ def doctor():
         # 有 Word 的机器上 agent 把「渲染器:libreoffice 未安装」读成验收前置条件，
         # 去 winget 装几百 MB（真实事故）。备选缺失永远不需要行动。
         label = "渲染器:%s" % _name if _name == "word" else "备选渲染器:%s" % _name
-        rows.append((label, _why, _ok))
+        rows.append((label, _why, _ok, False))
         if _name == "word":
             # 复用循环里已探的结果：另起一次 type(...).available() 会重复拉起
             # 一次 Office COM 进程（doctor 慢的主因）
             word_ok, word_why = _ok, _why
 
-    width = max(dw(r[0]) for r in rows)
-    for name, state, _ in rows:
-        print("%s%s  %s" % (name, " " * (width - dw(name)), state))
-
+    out_of_range = False
     # pandoc 版本实测范围提示（外部审计 R2 #4）：超出 3.1–3.11 的行为没有验收背书
     if ver:
         _v = re.match(r"(\d+)\.(\d+)", ver)
         if _v and not ((3, 1) <= (int(_v.group(1)), int(_v.group(2))) <= (3, 11)):
-            print("[warn] pandoc %s 未经实测（实测范围 3.1–3.11）：渲染行为可能有差异" % ver)
+            out_of_range = True
 
-    missing = [n for n, s, ok in rows if not ok and "缺失" in s]
+    missing = [n for n, s, ok, _r in rows if not ok and "缺失" in s]
+    facts["dependencies"] = [
+        {"name": n, "state": s, "ok": ok, "required": req} for n, s, ok, req in rows
+    ]
+    facts["pandoc_tested_range"] = "3.1-3.11" if out_of_range else None
+    facts["missing"] = missing
+    facts["pipeline"] = {
+        "docx": "READY" if not missing else "NOT READY",
+        "pdf": "READY" if word_ok else "NOT READY",
+        "check": "READY" if word_ok else "NOT READY",
+    }
+    facts["default_renderer_available"] = word_ok
+    facts["default_renderer_reason"] = word_why
     if missing:
-        print("\n缺失项处理：")
         # 本仓库没有构建后端，pip install "." 一定失败；只能按依赖清单装。
-        print("  pip install -r requirements.txt   # 依赖装齐后再跑 --doctor")
-        if "pandoc" in missing:
+        facts["install_hint"] = "pip install -r requirements.txt"
+    return facts
+
+
+def doctor(as_json: bool = False):
+    """环境自检：pandoc / Python 依赖 / Word。缺核心依赖时退出码 1。"""
+    facts = doctor_facts()
+    if as_json:
+        print(json.dumps(facts, ensure_ascii=False, indent=2))
+        return 1 if facts["missing"] else 0
+
+    if facts["zombie_word"]:
+        print("[warn] 检测到已在运行的 WINWORD.EXE——既有实例可能干扰 COM 探测与导出；")
+        print("       若 PDF 导出异常，先关闭所有 Word 再试。")
+
+    rows = [(d["name"], d["state"], d["ok"]) for d in facts["dependencies"]]
+    width = max(dw(r[0]) for r in rows)
+    for name, state, _ in rows:
+        print("%s%s  %s" % (name, " " * (width - dw(name)), state))
+    if facts["pandoc_tested_range"]:
+        ver = facts["dependencies"][0]["state"].split()[0]
+        print(
+            "[warn] pandoc %s 未经实测（实测范围 %s）：渲染行为可能有差异"
+            % (ver, facts["pandoc_tested_range"])
+        )
+
+    if facts["missing"]:
+        print("\n缺失项处理：")
+        print("  %s   # 依赖装齐后再跑 --doctor" % facts["install_hint"])
+        if "pandoc" in facts["missing"]:
             print("  winget install --id JohnMacFarlane.Pandoc   # 已装则把所在目录加进 PATH")
         return 1
 
     # 能力感知 preflight：不再只吐一个全局 OK，而是按管线给出 READY / NOT READY，
     # 避免用户把「docx 可用」误读成「完整 Texere 环境就绪」。
     print("\n管线就绪度：")
-    print("  DOCX 渲染      %s" % ("READY" if not missing else "NOT READY"))
-    print("  PDF 导出       %s" % ("READY" if word_ok else "NOT READY"))
-    print("  验收(--check)  %s" % ("READY" if word_ok else "NOT READY"))
-    if not word_ok:
+    print("  DOCX 渲染      %s" % facts["pipeline"]["docx"])
+    print("  PDF 导出       %s" % facts["pipeline"]["pdf"])
+    print("  验收(--check)  %s" % facts["pipeline"]["check"])
+    if not facts["default_renderer_available"]:
         print(
             "\n注意：默认渲染器（Word）不可用（%s）；--pdf/--check 将失败，仅 docx 渲染可用。"
-            % word_why
+            % facts["default_renderer_reason"]
         )
     print("\nOK：核心依赖齐备。")
     return 0
@@ -783,12 +826,20 @@ def main():
         action="store_true",
         help="只做环境自检：pandoc / Python 依赖 / Word，不渲染",
     )
+    ap.add_argument(
+        "--json",
+        action="store_true",
+        help="仅配合 --doctor：自检结果以 JSON 输出（每项依赖的 ok / required 与管线就绪度）",
+    )
     ap.add_argument("--version", action="version", version="texere " + __version__)
     a = ap.parse_args()
     work_mode = _work_mode(a)
 
     if a.doctor:
-        sys.exit(doctor())
+        # --doctor 是独立模式：与 --src/--out 混用没有意义
+        if a.src or a.out:
+            ap.error("--doctor 只做环境自检，不渲染：不要同时给 --src / --out")
+        sys.exit(doctor(as_json=a.json))
 
     # --sample 已删（0.9.3）：用户拿到手的第一件事是渲染自己的文档，examples/
     # 接管全部演示职责；assets/sample.md 保留为钉死的回归夹具（四个测试文件与

@@ -36,6 +36,7 @@
 
 import argparse
 import concurrent.futures
+import contextlib
 import inspect
 import json
 import os
@@ -55,6 +56,7 @@ from _evidence import (
     _write_report,
     _write_signature,
     purge_stale_screenshots,
+    summarize,
     unmet_required,
 )
 from _shared import (
@@ -967,6 +969,12 @@ def main():
     )
     ap.add_argument("--quiet", action="store_true", help="Suppress detailed output")
     ap.add_argument(
+        "--json",
+        action="store_true",
+        help="结论以 JSON 输出到 stdout（status / summary / checks / issues；日志转 stderr）。"
+        "与 --acceptance-mode 的降级无关，status 只反映 report.json 里的检查结论",
+    )
+    ap.add_argument(
         "--renderer",
         choices=list(SUPPORTED_RENDERERS),
         default="word",
@@ -982,9 +990,36 @@ def main():
     )
     a = ap.parse_args()
 
-    if not os.path.exists(a.docx):
-        sys.exit(f"File not found: {a.docx}")
+    # --json：stdout 只留一份 JSON，其余输出（日志、人读报告）转 stderr
+    with contextlib.redirect_stdout(sys.stderr) if a.json else contextlib.nullcontext():
+        report, code = _run(a)
+    if a.json:
+        summary = summarize(report, a.require or [])
+        if report.get("metadata", {}).get("acceptance"):
+            summary["acceptance"] = report["metadata"]["acceptance"]
+        summary["artifacts"] = {
+            "document": os.path.basename(a.docx),
+            "evidence": a.out,
+            "report": os.path.join(a.out, "report.json"),
+        }
+        print(json.dumps(summary, ensure_ascii=False, indent=2))
+    sys.exit(code)
 
+
+def _run(a):
+    """验收主体（已解析参数）；返回 (report, 退出码)，不在这里退出——--json 要在最后输出。"""
+    report = {}
+    code = 0
+
+    def fail(msg):
+        """非检查类失败：人读模式打给 stderr 并记退出码；--json 由调用方出结论。"""
+        nonlocal code
+        print(msg, file=sys.stderr)
+        code = 1
+
+    if not os.path.exists(a.docx):
+        fail(f"File not found: {a.docx}")
+        return report, code
     # 渲染器：解析并探测可用性（不可用也只是让 PDF 相关验收失败，不阻断 docx 检查）
     renderer = get_renderer(a.renderer)
     avail, why = type(renderer).available()
@@ -997,7 +1032,8 @@ def main():
         with open(a.profile, encoding="utf-8-sig") as f:
             profile = json.load(f)
     elif a.profile:
-        sys.exit(f"找不到 --profile 文件：{a.profile}")
+        fail(f"找不到 --profile 文件：{a.profile}")
+        return report, code
 
     # 生成证据包
     print(f"Validating: {os.path.basename(a.docx)}")
@@ -1028,13 +1064,14 @@ def main():
     if a.require:
         unknown = [n for n in a.require if n not in report["checks"]]
         if unknown:
-            sys.exit(
-                "--require 里有报告不存在的检查项：%s（可用名字见上方输出或 report.json 的 checks）"
+            fail(
+                "--require 里有报告不存在的检查项：%s（可用名字见 report.json 的 checks）"
                 % ", ".join(unknown)
             )
-        unmet = unmet_required(report, a.require)
-        for name, status, message in unmet:
-            print(f"⛔ 必须通过的检查未通过：{name} [{status}] {message}")
+        else:
+            unmet = unmet_required(report, a.require)
+            for name, status, message in unmet:
+                print(f"⛔ 必须通过的检查未通过：{name} [{status}] {message}")
 
     # 0.9.3：策略模式的结论行（只在 --acceptance-mode 时出现，不扰动默认输出契约）
     verdict = report.pop("_acceptance_verdict", None)
@@ -1063,10 +1100,12 @@ def main():
     # policy.evaluate 里 fail-close：契约层 FAIL 可被 advisory 降级为 WARN，
     # 但「无法判定」与核心失败永远到不了 WARN）。
     if unmet:
-        sys.exit(1)
-    if a.acceptance_mode:
-        sys.exit(0 if verdict == "WARN" or verdict == "PASS" else 1)
-    sys.exit(0 if report["summary"]["failed"] == 0 else 1)
+        code = 1
+    elif a.acceptance_mode:
+        code = 0 if verdict == "WARN" or verdict == "PASS" else 1
+    elif report["summary"]["failed"]:
+        code = 1
+    return report, code
 
 
 if __name__ == "__main__":

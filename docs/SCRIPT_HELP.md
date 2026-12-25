@@ -104,6 +104,9 @@ python scripts/render.py \
   --pdf \
   --check
 
+# 给 Agent / CI：环境自检的结构化结果
+python scripts/render.py --doctor --json
+
 # 指定版本
 python scripts/render.py --version
 ```
@@ -118,6 +121,9 @@ python scripts/render.py --version
 - `--discard-work`: 跑完**立即回收**中间产物（与 `--keep-work` 互斥；默认终端保留 24 小时 / 非交互立即回收）
 - `--renderer <word|libreoffice|wps>`: PDF 导出渲染器（默认 word）
 - `--doctor`: 环境自检
+- `--json`: 仅配合 `--doctor`：自检结果以 JSON 输出。每个依赖带 `ok` / `required`——
+  `required: false` 的行（备选渲染器、可选依赖）缺失不需要行动；`pipeline` 给出
+  docx / pdf / check 三条管线是否 READY。与 `--src` / `--out` 互斥
 - `--version`: 显示版本号
 
 ### 中间产物的去留
@@ -234,6 +240,10 @@ python scripts/validate.py bid.docx --quiet
   `source_content image_embedding`）。名单内任何一项不是 PASS 即退出 1，SKIP 也算未满足；
   不受 `--acceptance-mode` 影响。写错名字直接报错退出
 - `--quiet`: 静默模式
+- `--json`: 结论以 JSON 输出到 stdout（`schema` / `status` / `summary` / `checks` / `issues` /
+  `artifacts`，字段同 `build.py`），人读报告与日志转到 stderr。`status` 只归纳 report.json
+  里的检查结论，不随 `--acceptance-mode` 降级（降级结论在 `acceptance.verdict`）；
+  退出码与不带 `--json` 时相同
 
 ### 证据包里记了什么（0.9.4）
 - `signature`（校验清单，不是密码学签名）：`document_hash`、`report_hash`、`pdf_sha256` /
