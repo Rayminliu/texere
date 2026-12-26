@@ -364,6 +364,9 @@ class TestProfileValidation:
                 sys.executable,
                 os.path.join(KIT, "scripts", "validate.py"),
                 docx,
+                # 必须显式给 --out：缺省是仓库根目录的 evidence/，每跑一次就往工作区写文件
+                "--out",
+                str(tmp_path / "ev"),
                 "--profile",
                 profile,
                 "--quiet",
