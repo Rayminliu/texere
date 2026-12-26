@@ -26,7 +26,7 @@ import tempfile
 
 import render
 import validate
-from _evidence import BUILD_SUMMARY_NAME, summarize
+from _evidence import BUILD_SUMMARY_NAME, _scrub_path, summarize
 from _shared import __version__, force_utf8_stdio
 from renderers import SUPPORTED_RENDERERS
 
@@ -158,8 +158,17 @@ def build(
         "report": os.path.join(evidence_dir, "report.json"),
     }
     summary["version"] = __version__
+    # 证据目录里的副本不带机器路径（证据是对外交付物，与 report.json 的 cli 行同一规矩）：
+    # 只留文件名。stdout 的 --json 保留调用方给的路径，Agent 要靠它找文件。
+    delivered = dict(summary)
+    delivered["artifacts"] = {
+        "docx": _scrub_path(out),
+        "pdf": _scrub_path(pdf) if pdf else None,
+        "evidence": _scrub_path(evidence_dir),
+        "report": "report.json",
+    }
     with open(os.path.join(evidence_dir, BUILD_SUMMARY_NAME), "w", encoding="utf-8") as f:
-        json.dump(summary, f, ensure_ascii=False, indent=2)
+        json.dump(delivered, f, ensure_ascii=False, indent=2)
         f.write("\n")
     return summary, (0 if summary["status"] == "ok" else 1)
 

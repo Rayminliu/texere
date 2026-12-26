@@ -33,7 +33,7 @@ evidence/            # 默认在 docx 同目录下，--evidence 可改
 ├── report.json      # 9 项检查的结构化报告
 ├── signature        # 校验清单（含 document_hash / pdf_sha256 / source_sha256）
 ├── page-NNN.png     # 首页 / 中间页 / 尾页截图
-└── build.json       # 与 --json 相同的结论
+└── build.json       # 与 --json 相同的结论；路径只留文件名（证据是对外交付物）
 ```
 
 ### 参数说明

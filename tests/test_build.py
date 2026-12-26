@@ -162,6 +162,17 @@ def test_cli_json_is_the_only_stdout(tmp_path, fake_renderer):
     assert data["schema"] == 1 and data["status"] == "ok"
     assert set(data["artifacts"]) == {"docx", "pdf", "evidence", "report"}
     assert data["issues"] == []
-    assert str(tmp_path) not in json.dumps(  # 证据目录里的 build.json 不带机器路径
-        json.load(open(os.path.join(str(tmp_path), "evidence", "build.json"), encoding="utf-8"))
-    )
+    # stdout 的 JSON 带调用方给的路径；证据目录里的 build.json 只留文件名。
+    # 不能拿 str(tmp_path) 直接去 JSON 文本里匹配：Windows 上 JSON 把反斜杠转义成 \\，
+    # 永远匹配不上（这条此前只在 Linux CI 上才失败）——按 artifacts 的值逐个断言。
+    assert os.path.isabs(data["artifacts"]["docx"])
+    saved = json.load(open(os.path.join(str(tmp_path), "evidence", "build.json"), encoding="utf-8"))
+    assert saved["artifacts"] == {
+        "docx": "doc.docx",
+        "pdf": "doc.pdf",
+        "evidence": "evidence",
+        "report": "report.json",
+    }
+    assert {k: v for k, v in saved.items() if k != "artifacts"} == {
+        k: v for k, v in data.items() if k != "artifacts"
+    }
